@@ -45,8 +45,8 @@ Before going live: switch to the live key, run the bot on a server with a fixed 
 | Who | How |
 |---|---|
 | Operator | `/addshop Shop name \| owner id` creates a shop and returns its customer link. `/shops` lists shops; tap one to switch it on or off. `/report [today\|7d\|month\|lastmonth]` shows sales of all shops. `/refunds` lists online payments to refund. |
-| Shop owner | Press Start in the bot once so it can message you. `/myshop` → add products, edit names and prices, mark products available or unavailable, set stock counts (**🔢 Set stock**; send `-` to stop counting), see open orders. New orders arrive as messages with **Accept** / **Reject**, then **🚚 Out for delivery** (with an optional note such as “about 20 minutes”) and **🏁 Delivered**. **📊 Reports** shows completed orders, revenue, average order, top products and revenue per day, with a CSV export. |
-| Customer | Open the shop link → Products → tap to add → Cart (➖ ➕ 🗑) → Checkout → share phone → send location or type an address → Confirm. You get a message at every step. `/orders` (or **📦 My orders**) shows each order's timeline, and a pending order can be cancelled. |
+| Shop owner | Press Start in the bot once so it can message you. `/myshop` → add products, edit names and prices, mark products available or unavailable, set stock counts (**🔢 Set stock**; send `-` to stop counting), see open orders. New orders arrive as messages with **Accept** / **Reject**, then **🚚 Out for delivery** (with an optional note such as “about 20 minutes”) and **🏁 Delivered**. **💳 Credit** lets trusted customers pay later: pick a customer who has ordered before, set how much they may owe, record repayments, or pause their credit. **📊 Reports** shows completed orders, revenue, average order, top products and revenue per day, with a CSV export. |
+| Customer | Open the shop link → Products → tap to add → Cart (➖ ➕ 🗑) → Checkout → share phone → send location or type an address → Confirm. You get a message at every step. `/orders` (or **📦 My orders**) shows each order's timeline, and a pending order can be cancelled. Customers with credit at a shop also see **🧾 Pay later** at checkout, and `/credit` shows what they owe. |
 
 `/cancel` stops any step in progress, `/language` switches between English and አማርኛ, and `/help` lists the commands. New users choose their language on their first `/start`.
 
@@ -66,6 +66,7 @@ Before going live: switch to the live key, run the bot on a server with a fixed 
 | FR19 Stock counts (v2) | stock taken and returned in [src/db/repo.ts](src/db/repo.ts); low-stock alert in [src/notify.ts](src/notify.ts) |
 | FR20 Amharic (v2) | [src/i18n/](src/i18n/): `en.ts` (source of truth), `am.ts` |
 | FR21 Chapa payment (v2) | [src/payments/](src/payments/), web server in [src/server.ts](src/server.ts) |
+| FR22 Customer credit (v2) | ledger and limits in [src/db/repo.ts](src/db/repo.ts); owner screens in [src/handlers/owner.ts](src/handlers/owner.ts) |
 
 ## Notes
 
@@ -75,4 +76,4 @@ Before going live: switch to the live key, run the bot on a server with a fixed 
 - The order keeps the product names and prices at the moment it was placed, so later price changes do not alter old orders.
 - An owner who has never pressed Start cannot receive order alerts; the operator is warned when this happens on `/addshop`.
 - Languages: every text lives in [src/i18n/en.ts](src/i18n/en.ts) and [src/i18n/am.ts](src/i18n/am.ts). A missing or extra key fails the build, and tests check placeholders and HTML tags. Messages to another person (owner or customer) use that person's language. Product and shop names are shown as typed. **The Amharic texts are a draft: have a native speaker review them before release.** To add a language (for example Afaan Oromo), copy `am.ts`, translate it, and add it in [src/i18n/index.ts](src/i18n/index.ts) and the `users.lang` check in a new migration.
-- Planned next: customer credit.
+- Credit: the balance is always the sum of the ledger (charges minus repayments), never a stored number. A credit order is charged when the shop accepts it, so rejected or cancelled orders cost nothing; orders still waiting for the shop already count against the limit.

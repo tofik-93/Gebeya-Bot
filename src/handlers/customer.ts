@@ -241,6 +241,10 @@ async function showSummary(ctx: BotContext): Promise<void> {
   const c = ctx.session.checkout ?? {};
   await ctx.reply(t("summary_thanks"), { reply_markup: { remove_keyboard: true } });
   const items = lines.map((l) => ({ name: l.name, qty: l.qty, unit_price_cents: l.price_cents }));
+  // "Pay later" is offered only when the customer's credit at this shop covers the whole order.
+  const creditLeft = ctx.repo.creditAvailable(shop.id, ctx.from!.id);
+  const creditOk = creditLeft !== undefined && creditLeft >= cartTotal(lines);
+  const choices = !!ctx.pay || creditOk;
   const text = [
     t("summary_title", { shop: esc(shop.name) }),
     "",
@@ -251,13 +255,12 @@ async function showSummary(ctx: BotContext): Promise<void> {
     `📞 ${esc(c.phone ?? "")}`,
     deliveryText(t, c),
     "",
-    t(ctx.pay ? "summary_hint_pay" : "summary_hint"),
+    t(choices ? "summary_hint_pay" : "summary_hint"),
   ].join("\n");
-  await ctx.reply(text, {
-    parse_mode: "HTML",
-    reply_markup: ctx.pay ? confirmPayKb(t) : confirmKb(t),
-    link_preview_options: { is_disabled: true },
-  });
+  const keyboard = choices
+    ? confirmPayKb(t, { online: !!ctx.pay, creditLeft: creditOk ? money(creditLeft, t.lang) : undefined })
+    : confirmKb(t);
+  await ctx.reply(text, { parse_mode: "HTML", reply_markup: keyboard, link_preview_options: { is_disabled: true } });
 }
 
 customer.callbackQuery("cancel_checkout", async (ctx) => {
@@ -267,7 +270,7 @@ customer.callbackQuery("cancel_checkout", async (ctx) => {
 });
 
 /** Creates the order from the cart and the delivery details collected in the session. */
-function placeFromSession(ctx: BotContext, paymentMethod: "cash" | "chapa") {
+function placeFromSession(ctx: BotContext, paymentMethod: "cash" | "chapa" | "credit") {
   const c = ctx.session.checkout;
   if (ctx.session.step !== "checkout_confirm" || !c?.phone) throw new UserError("summary_outdated");
   const shop = currentShop(ctx);
@@ -312,8 +315,9 @@ customer.callbackQuery("confirm_pay", async (ctx) => {
   await sendPayLink(ctx, order, url);
 });
 
-customer.callbackQuery("confirm", async (ctx) => {
-  const { shop, order } = placeFromSession(ctx, "cash");
+customer.callbackQuery(/^confirm(_credit)?$/, async (ctx) => {
+  // Cash on delivery, or "pay later" on the customer's credit at this shop (checked again when placing).
+  const { shop, order } = placeFromSession(ctx, ctx.match[1] ? "credit" : "cash");
   await ctx.answerCallbackQuery(ctx.t("order_sent_toast"));
   await ctx.editMessageReplyMarkup().catch(() => undefined);
   await ctx.reply(ctx.t("order_sent", { id: order.id, shop: esc(shop.name) }), {
@@ -373,6 +377,26 @@ customer.callbackQuery(/^ccancel:(\d+)$/, async (ctx) => {
     const ref = ctx.repo.latestPayment(cancelled.id)?.chapa_reference ?? "-";
     await notifyOperatorsRefund(ctx.api, ctx.repo, config.operatorIds, shop, cancelled, ref);
   }
+});
+
+// ---------- customer credit ----------
+customer.command("credit", async (ctx) => {
+  const { t } = ctx;
+  const accounts = ctx.repo.customerCreditAccounts(ctx.from!.id);
+  if (accounts.length === 0) {
+    await ctx.reply(t("my_credit_none"));
+    return;
+  }
+  const lines = accounts.map((a) =>
+    t("my_credit_shop", {
+      shop: esc(ctx.repo.getShop(a.shop_id)?.name ?? `#${a.shop_id}`),
+      balance: money(a.balance_cents, t.lang),
+      limit: money(a.limit_cents, t.lang),
+      available: money(ctx.repo.creditAvailable(a.shop_id, a.customer_tg_id) ?? 0, t.lang),
+      paused: a.active ? "" : t("my_credit_paused"),
+    }),
+  );
+  await ctx.reply(`${t("my_credit_title")}\n\n${lines.join("\n\n")}`, { parse_mode: "HTML" });
 });
 
 // ---------- online payment ----------

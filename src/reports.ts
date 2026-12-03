@@ -60,9 +60,13 @@ export interface ShopReport {
   cancelledCount: number;
   top: TopProduct[];
   daily: DayTotal[];
+  creditSoldCents: number;
+  creditCollectedCents: number;
 }
 
-export function summarize(statuses: StatusTotal[]): Omit<ShopReport, "top" | "daily"> {
+export function summarize(
+  statuses: StatusTotal[],
+): Omit<ShopReport, "top" | "daily" | "creditSoldCents" | "creditCollectedCents"> {
   const get = (...names: string[]) => statuses.filter((s) => names.includes(s.status));
   const sum = (rows: StatusTotal[], key: "count" | "cents") => rows.reduce((n, r) => n + r[key], 0);
   const done = get("done");
@@ -80,7 +84,10 @@ export function summarize(statuses: StatusTotal[]): Omit<ShopReport, "top" | "da
 export function buildShopReport(repo: Repo, shopId: number, period: Period, now = new Date()): ShopReport {
   const range = periodRange(period, now);
   const byDay = new Map(repo.reportByDay(shopId, range).map((d) => [d.day, d.cents]));
+  const credit = repo.reportCredit(shopId, range);
   return {
+    creditSoldCents: credit.soldCents,
+    creditCollectedCents: credit.collectedCents,
     ...summarize(repo.reportByStatus(shopId, range)),
     top: repo.reportTopProducts(shopId, range),
     daily: period === "7d" ? range.days.map((day) => ({ day, cents: byDay.get(day) ?? 0 })) : [],
@@ -112,6 +119,10 @@ export function shopReportText(t: T, shop: Shop, period: Period, r: ShopReport):
     t("report_open", { n: r.openCount, total: m(r.openCents) }),
     t("report_rejected_cancelled", { rejected: r.rejectedCount, cancelled: r.cancelledCount }),
   ];
+  if (r.creditSoldCents > 0 || r.creditCollectedCents > 0) {
+    lines.push(t("report_credit_sold", { total: m(r.creditSoldCents) }));
+    lines.push(t("report_credit_collected", { total: m(r.creditCollectedCents) }));
+  }
   if (r.top.length > 0) {
     lines.push("", t("report_top"));
     r.top.forEach((p, i) => lines.push(t("report_top_line", { i: i + 1, name: esc(p.name), qty: p.qty, total: m(p.cents) })));

@@ -16,7 +16,10 @@ export type Step =
   | "edit_price"
   | "edit_stock"
   // shop owner delivery note (order tracking)
-  | "eta_note";
+  | "eta_note"
+  // shop owner credit (limit for a customer, repayment received)
+  | "credit_limit"
+  | "credit_payment";
 
 export interface CheckoutDraft {
   phone?: string;
@@ -39,6 +42,8 @@ export interface SessionData {
   draft?: ProductDraft;
   /** The order an owner is writing a delivery note for. */
   noteOrderId?: number;
+  /** The credit account an owner is editing. */
+  creditDraft?: { shopId: number; customerId: number };
   /** A /start payload kept while a new user picks their language. */
   pendingStart?: string;
 }
@@ -61,6 +66,7 @@ export function resetFlow(session: SessionData): void {
   session.checkout = undefined;
   session.draft = undefined;
   session.noteOrderId = undefined;
+  session.creditDraft = undefined;
 }
 
 /** Keeps grammY sessions in the same SQLite database so they survive restarts. */

@@ -170,3 +170,36 @@ export async function notifyRefunded(api: Api, repo: Repo, order: Order): Promis
     console.error(`Could not tell the customer about the refund of order #${order.id}:`, err);
   }
 }
+
+// ---------- customer credit ----------
+async function toCustomer(api: Api, customerId: number, text: string, what: string): Promise<void> {
+  try {
+    await api.sendMessage(customerId, text, { parse_mode: "HTML" });
+  } catch (err) {
+    console.error(`Could not send ${what} to customer ${customerId}:`, err);
+  }
+}
+
+export async function notifyCreditGranted(api: Api, repo: Repo, shop: Shop, customerId: number, limitCents: number) {
+  const t = translator(repo.langOf(customerId));
+  await toCustomer(api, customerId, t("notify_credit_granted", { shop: esc(shop.name), limit: money(limitCents, t.lang) }), "credit grant");
+}
+
+export async function notifyCreditPayment(api: Api, repo: Repo, shop: Shop, customerId: number, amountCents: number) {
+  const t = translator(repo.langOf(customerId));
+  const balance = money(repo.creditBalance(shop.id, customerId), t.lang);
+  const text = t("notify_credit_payment", { shop: esc(shop.name), amount: money(amountCents, t.lang), balance });
+  await toCustomer(api, customerId, text, "credit payment");
+}
+
+/** After the shop accepts a credit order: what was added and what the customer now owes. */
+export async function notifyCreditCharged(api: Api, repo: Repo, shop: Shop, order: Order) {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  const text = t("notify_credit_charged", {
+    id: order.id,
+    total: money(order.total_cents, t.lang),
+    shop: esc(shop.name),
+    balance: money(repo.creditBalance(shop.id, order.customer_tg_id), t.lang),
+  });
+  await toCustomer(api, order.customer_tg_id, text, "credit charge");
+}

@@ -1,5 +1,14 @@
 import { InlineKeyboard, Keyboard } from "grammy";
-import { type CartLine, FEW_LEFT, type Order, type OrderWithShop, type Product, type Shop } from "./db/repo.js";
+import {
+  type CartLine,
+  type CreditAccountView,
+  FEW_LEFT,
+  type Order,
+  type OrderWithShop,
+  type Product,
+  type Shop,
+  type ShopCustomer,
+} from "./db/repo.js";
 import { money, statusLabel } from "./format.js";
 import { LANG_NAMES, LANGS, type T, tr } from "./i18n/index.js";
 import { PERIODS, type Period, periodLabel } from "./reports.js";
@@ -84,14 +93,15 @@ export function customerOrderKb(t: T, order: Order): InlineKeyboard {
   return kb.text(t("btn_refresh"), `corder:${order.id}`).text(t("btn_back_my_orders"), "myorders");
 }
 
-/** Payment choice under the order summary. Online payment is offered only when Chapa is set up. */
-export function confirmPayKb(t: T): InlineKeyboard {
-  return new InlineKeyboard()
-    .text(t("btn_pay_cash"), "confirm")
-    .row()
-    .text(t("btn_pay_online"), "confirm_pay")
-    .row()
-    .text(t("btn_cancel"), "cancel_checkout");
+/**
+ * Payment choice under the order summary. Online payment is offered only when Chapa is set up,
+ * credit only when the customer has enough credit at this shop (creditLeft is the amount left).
+ */
+export function confirmPayKb(t: T, opts: { online: boolean; creditLeft?: string }): InlineKeyboard {
+  const kb = new InlineKeyboard().text(t("btn_pay_cash"), "confirm").row();
+  if (opts.online) kb.text(t("btn_pay_online"), "confirm_pay").row();
+  if (opts.creditLeft) kb.text(t("btn_pay_credit", { available: opts.creditLeft }), "confirm_credit").row();
+  return kb.text(t("btn_cancel"), "cancel_checkout");
 }
 
 /** The checkout link, a "check" button and cancel, for an order awaiting payment. */
@@ -128,7 +138,9 @@ export function ownerMenuKb(t: T, shop: Shop): InlineKeyboard {
     .text(t("btn_add_product"), `oadd:${shop.id}`)
     .row()
     .text(t("btn_open_orders"), `oorders:${shop.id}`)
-    .text(t("btn_reports"), `rep:${shop.id}:today`);
+    .text(t("btn_reports"), `rep:${shop.id}:today`)
+    .row()
+    .text(t("btn_credit"), `credit:${shop.id}`);
 }
 
 export function ownerProductsKb(t: T, shop: Shop, products: Product[]): InlineKeyboard {
@@ -188,6 +200,37 @@ export function reportKb(t: T, shopId: number, current: Period): InlineKeyboard 
     if (i % 2 === 1) kb.row();
   });
   return kb.text(t("btn_csv"), `repcsv:${shopId}:${current}`).text(t("btn_back"), `own:${shopId}`);
+}
+
+// ---------- shop owner: credit ----------
+export function creditMenuKb(t: T, shopId: number, accounts: CreditAccountView[]): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const a of accounts) {
+    const label = t("credit_account_btn", {
+      icon: a.active ? "🧾" : "⏸",
+      name: a.customer_name,
+      balance: money(a.balance_cents, t.lang),
+    });
+    kb.text(label, `cacct:${shopId}:${a.customer_tg_id}`).row();
+  }
+  return kb.text(t("btn_give_credit"), `cgive:${shopId}`).text(t("btn_back"), `own:${shopId}`);
+}
+
+export function creditCustomersKb(t: T, shopId: number, customers: ShopCustomer[]): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const c of customers) kb.text(`👤 ${c.customer_name}`, `cnew:${shopId}:${c.customer_tg_id}`).row();
+  return kb.text(t("btn_back_credit"), `credit:${shopId}`);
+}
+
+export function creditAccountKb(t: T, a: { shop_id: number; customer_tg_id: number; active: 0 | 1 }): InlineKeyboard {
+  const id = `${a.shop_id}:${a.customer_tg_id}`;
+  return new InlineKeyboard()
+    .text(t("btn_record_payment"), `cpay:${id}`)
+    .text(t("btn_change_limit"), `climit:${id}`)
+    .row()
+    .text(a.active ? t("btn_credit_off") : t("btn_credit_on"), `ctog:${id}`)
+    .row()
+    .text(t("btn_back_credit"), `credit:${a.shop_id}`);
 }
 
 // ---------- operator ----------

@@ -113,6 +113,38 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX idx_payments_order ON payments(order_id, created_at);
   CREATE INDEX idx_payments_status ON payments(status, created_at);
   `,
+
+  // 6 — customer credit ("dubie"): a limit per shop and customer, and a ledger of charges and repayments.
+  // The balance is always the sum of the ledger, never a stored number.
+  `
+  CREATE TABLE credit_accounts (
+    shop_id         INTEGER NOT NULL REFERENCES shops(id),
+    customer_tg_id  INTEGER NOT NULL,
+    customer_name   TEXT    NOT NULL,
+    phone           TEXT,
+    limit_cents     INTEGER NOT NULL CHECK (limit_cents > 0),
+    active          INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (shop_id, customer_tg_id)
+  );
+
+  CREATE TABLE credit_entries (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_id         INTEGER NOT NULL,
+    customer_tg_id  INTEGER NOT NULL,
+    amount_cents    INTEGER NOT NULL CHECK (amount_cents <> 0), -- + charge (owes more), - repayment
+    kind            TEXT    NOT NULL CHECK (kind IN ('charge', 'payment', 'adjustment')),
+    order_id        INTEGER REFERENCES orders(id),
+    note            TEXT,
+    created_by      INTEGER,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (shop_id, customer_tg_id) REFERENCES credit_accounts(shop_id, customer_tg_id)
+  );
+  CREATE INDEX idx_credit_entries_account ON credit_entries(shop_id, customer_tg_id, id);
+  CREATE INDEX idx_credit_entries_shop_created ON credit_entries(shop_id, created_at);
+  CREATE UNIQUE INDEX idx_credit_entries_order_charge ON credit_entries(order_id) WHERE kind = 'charge';
+  `,
 ];
 
 export function migrate(db: DB): void {

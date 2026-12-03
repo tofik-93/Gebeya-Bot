@@ -116,6 +116,7 @@ function commandsFor(lang: Lang) {
     { command: "menu", description: t("cmd_menu") },
     { command: "cart", description: t("cmd_cart") },
     { command: "orders", description: t("cmd_orders") },
+    { command: "credit", description: t("cmd_credit") },
     { command: "myshop", description: t("cmd_myshop") },
     { command: "language", description: t("cmd_language") },
     { command: "cancel", description: t("cmd_cancel") },

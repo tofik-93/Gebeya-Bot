@@ -1,9 +1,13 @@
 // Shop owner features: FR8 order decision, FR9 completion, FR10 products, FR11 availability,
 // plus delivery tracking, stock counts and sales reports. FR7 (order alerts) is sent from notify.ts.
 import { Composer, InputFile } from "grammy";
-import type { OrderStatus, Product, Shop } from "../db/repo.js";
-import { esc, money, orderCardText, statusLabel } from "../format.js";
+import type { CreditEntry, OrderStatus, Product, Shop } from "../db/repo.js";
+import { UserError } from "../errors.js";
+import { addisTime, esc, money, orderCardText, statusLabel } from "../format.js";
 import {
+  creditAccountKb,
+  creditCustomersKb,
+  creditMenuKb,
   orderActionsKb,
   ownerMenuKb,
   ownerOrdersKb,
@@ -15,7 +19,14 @@ import {
 } from "../keyboards.js";
 import { assertOrderOwner, assertProductOwner, assertShopOwner } from "../middleware/auth.js";
 import { config } from "../config.js";
-import { notifyCustomer, notifyOperatorsRefund, sendNoteToCustomer } from "../notify.js";
+import {
+  notifyCreditCharged,
+  notifyCreditGranted,
+  notifyCreditPayment,
+  notifyCustomer,
+  notifyOperatorsRefund,
+  sendNoteToCustomer,
+} from "../notify.js";
 import { buildShopReport, ordersCsv, type Period, periodLabel, shopReportText } from "../reports.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
@@ -206,6 +217,9 @@ owner.callbackQuery(/^(oacc|orej|oway|odone):(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery(statusLabel(t, updated.status));
   await render(ctx, orderCardText(t, shop, updated, ctx.repo.getOrderItems(updated.id)), orderActionsKb(t, updated));
   await notifyCustomer(ctx.api, ctx.repo, shop, updated);
+  if (updated.status === "accepted" && updated.payment_method === "credit") {
+    await notifyCreditCharged(ctx.api, ctx.repo, shop, updated);
+  }
   // Rejecting an order paid online: the operators refund it in Chapa.
   if (updated.payment_status === "refund_due") {
     const ref = ctx.repo.latestPayment(updated.id)?.chapa_reference ?? "-";
@@ -256,4 +270,140 @@ owner.callbackQuery(/^repcsv:(\d+):(today|7d|month|lastmonth)$/, async (ctx) => 
   await ctx.replyWithDocument(new InputFile(Buffer.from(csv, "utf8"), fileName), {
     caption: `${shop.name} — ${periodLabel(ctx.t, period)}`,
   });
+});
+
+// ---------- customer credit ----------
+async function showCreditMenu(ctx: BotContext, shop: Shop): Promise<void> {
+  const accounts = ctx.repo.listCreditAccounts(shop.id);
+  const header = shopHeader(ctx, shop);
+  const total = accounts.reduce((n, a) => n + a.balance_cents, 0);
+  const text =
+    accounts.length === 0
+      ? ctx.t("credit_menu_none", { header })
+      : ctx.t("credit_menu", { header, total: money(total, ctx.t.lang) });
+  await render(ctx, text, creditMenuKb(ctx.t, shop.id, accounts));
+}
+
+function entryLine(ctx: BotContext, e: CreditEntry): string {
+  const amount = money(Math.abs(e.amount_cents), ctx.t.lang);
+  const date = addisTime(e.created_at, ctx.t.lang);
+  const key = e.kind === "charge" ? "credit_entry_charge" : e.kind === "payment" ? "credit_entry_payment" : "credit_entry_adjustment";
+  const line = ctx.t(key, { amount, order: e.order_id ?? "", date });
+  return e.note ? `${line} — <i>${esc(e.note)}</i>` : line;
+}
+
+async function showCreditAccount(ctx: BotContext, shopId: number, customerId: number): Promise<void> {
+  const { t } = ctx;
+  const account = ctx.repo.getCreditAccount(shopId, customerId);
+  if (!account) throw new UserError("credit_no_account");
+  const entries = ctx.repo.listCreditEntries(shopId, customerId, 10);
+  const lines = [
+    t("credit_account", {
+      name: esc(account.customer_name),
+      phone: esc(account.phone ?? "-"),
+      balance: money(ctx.repo.creditBalance(shopId, customerId), t.lang),
+      limit: money(account.limit_cents, t.lang),
+      available: money(ctx.repo.creditAvailable(shopId, customerId) ?? 0, t.lang),
+      status: t(account.active ? "credit_status_on" : "credit_status_off"),
+    }),
+  ];
+  if (entries.length > 0) lines.push("", t("credit_history"), ...entries.map((e) => entryLine(ctx, e)));
+  await render(ctx, lines.join("\n"), creditAccountKb(t, account));
+}
+
+/** Reads "<shopId>:<customerId>" from a credit button and checks that the user owns the shop. */
+function creditTarget(ctx: BotContext): { shop: Shop; customerId: number } {
+  const shop = assertShopOwner(ctx, Number(ctx.match![1]));
+  return { shop, customerId: Number(ctx.match![2]) };
+}
+
+owner.callbackQuery(/^credit:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  await showCreditMenu(ctx, shop);
+});
+
+owner.callbackQuery(/^cgive:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  const customers = ctx.repo.listShopCustomers(shop.id, 10);
+  const text = ctx.t(customers.length === 0 ? "credit_no_customers" : "credit_choose_customer");
+  await render(ctx, text, creditCustomersKb(ctx.t, shop.id, customers));
+});
+
+owner.callbackQuery(/^cacct:(\d+):(\d+)$/, async (ctx) => {
+  const { shop, customerId } = creditTarget(ctx);
+  await ctx.answerCallbackQuery();
+  await showCreditAccount(ctx, shop.id, customerId);
+});
+
+// Give credit to a customer who has ordered here, or change the limit: ask for the amount.
+owner.callbackQuery(/^(cnew|climit):(\d+):(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, Number(ctx.match[2]));
+  const customerId = Number(ctx.match[3]);
+  const customer = ctx.repo.getShopCustomer(shop.id, customerId);
+  const account = ctx.repo.getCreditAccount(shop.id, customerId);
+  if (!customer && !account) throw new UserError("credit_no_account");
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = "credit_limit";
+  ctx.session.creditDraft = { shopId: shop.id, customerId };
+  const name = customer?.customer_name ?? account!.customer_name;
+  await ctx.reply(ctx.t("ask_credit_limit", { name: esc(name) }), { parse_mode: "HTML" });
+});
+
+owner.callbackQuery(/^cpay:(\d+):(\d+)$/, async (ctx) => {
+  const { shop, customerId } = creditTarget(ctx);
+  const account = ctx.repo.getCreditAccount(shop.id, customerId);
+  if (!account) throw new UserError("credit_no_account");
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = "credit_payment";
+  ctx.session.creditDraft = { shopId: shop.id, customerId };
+  const balance = money(ctx.repo.creditBalance(shop.id, customerId), ctx.t.lang);
+  await ctx.reply(ctx.t("ask_credit_payment", { name: esc(account.customer_name), balance }), { parse_mode: "HTML" });
+});
+
+owner.callbackQuery(/^ctog:(\d+):(\d+)$/, async (ctx) => {
+  const { shop, customerId } = creditTarget(ctx);
+  const account = ctx.repo.getCreditAccount(shop.id, customerId);
+  if (!account) throw new UserError("credit_no_account");
+  ctx.repo.setCreditActive(shop.id, customerId, !account.active);
+  await ctx.answerCallbackQuery(ctx.t(account.active ? "toast_credit_off" : "toast_credit_on"));
+  await showCreditAccount(ctx, shop.id, customerId);
+});
+
+owner.on("message:text", async (ctx, next) => {
+  const { step, creditDraft } = ctx.session;
+  if (!creditDraft || (step !== "credit_limit" && step !== "credit_payment")) return next();
+  const shop = assertShopOwner(ctx, creditDraft.shopId); // checked again (FR15)
+  const { customerId } = creditDraft;
+  const cents = parsePrice(ctx.message.text);
+  const { t } = ctx;
+
+  if (step === "credit_limit") {
+    const existing = ctx.repo.getCreditAccount(shop.id, customerId);
+    const customer =
+      ctx.repo.getShopCustomer(shop.id, customerId) ??
+      (existing && { customer_tg_id: customerId, customer_name: existing.customer_name, phone: existing.phone ?? "" });
+    if (!customer) throw new UserError("credit_no_account");
+    const account = ctx.repo.setCreditLimit(shop.id, customer, cents);
+    resetFlow(ctx.session);
+    await ctx.reply(t("credit_limit_saved", { name: esc(account.customer_name), limit: money(cents, t.lang) }), {
+      parse_mode: "HTML",
+    });
+    if (!existing) await notifyCreditGranted(ctx.api, ctx.repo, shop, customerId, cents);
+    return showCreditAccount(ctx, shop.id, customerId);
+  }
+
+  const balance = ctx.repo.recordCreditPayment(shop.id, customerId, cents, ctx.from.id);
+  resetFlow(ctx.session);
+  const account = ctx.repo.getCreditAccount(shop.id, customerId)!;
+  await ctx.reply(
+    t("credit_payment_saved", { name: esc(account.customer_name), balance: money(balance, t.lang) }),
+    { parse_mode: "HTML" },
+  );
+  await notifyCreditPayment(ctx.api, ctx.repo, shop, customerId, cents);
+  await showCreditAccount(ctx, shop.id, customerId);
 });

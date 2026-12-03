@@ -68,6 +68,40 @@ export interface Payment {
   updated_at: string;
 }
 
+export interface CreditAccount {
+  shop_id: number;
+  customer_tg_id: number;
+  customer_name: string;
+  phone: string | null;
+  limit_cents: number;
+  active: 0 | 1;
+  created_at: string;
+  updated_at: string;
+}
+
+/** An account with its current balance (what the customer owes). */
+export interface CreditAccountView extends CreditAccount {
+  balance_cents: number;
+}
+
+export interface CreditEntry {
+  id: number;
+  shop_id: number;
+  customer_tg_id: number;
+  amount_cents: number;
+  kind: "charge" | "payment" | "adjustment";
+  order_id: number | null;
+  note: string | null;
+  created_by: number | null;
+  created_at: string;
+}
+
+export interface ShopCustomer {
+  customer_tg_id: number;
+  customer_name: string;
+  phone: string;
+}
+
 /** Result of recording a confirmed online payment. */
 export type PaidResult =
   | { kind: "paid"; order: Order } // the order now goes to the shop
@@ -121,8 +155,11 @@ export interface NewOrder {
   lat?: number;
   lng?: number;
   addressText?: string;
-  /** Default cash. Online orders start as awaiting_payment and reach the shop once paid. */
-  paymentMethod?: "cash" | "chapa";
+  /**
+   * Default cash. Online (chapa) orders start as awaiting_payment and reach the shop once paid.
+   * Credit orders are charged to the customer's account when the shop accepts them.
+   */
+  paymentMethod?: "cash" | "chapa" | "credit";
 }
 
 /** Allowed order status changes (FR8, FR9, order tracking). */
@@ -217,6 +254,41 @@ export function createRepo(db: DB) {
       UPDATE payments SET status = ?, chapa_reference = COALESCE(?, chapa_reference), verify_json = ?,
                           updated_at = datetime('now')
       WHERE tx_ref = ?`),
+    getCreditAccount: db.prepare("SELECT * FROM credit_accounts WHERE shop_id = ? AND customer_tg_id = ?"),
+    upsertCreditAccount: db.prepare(`
+      INSERT INTO credit_accounts (shop_id, customer_tg_id, customer_name, phone, limit_cents) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (shop_id, customer_tg_id) DO UPDATE SET
+        limit_cents = excluded.limit_cents, active = 1, updated_at = datetime('now')`),
+    setCreditActive: db.prepare(
+      "UPDATE credit_accounts SET active = ?, updated_at = datetime('now') WHERE shop_id = ? AND customer_tg_id = ?",
+    ),
+    creditBalance: db.prepare(
+      "SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM credit_entries WHERE shop_id = ? AND customer_tg_id = ?",
+    ),
+    // Credit orders placed but not yet accepted also use up the limit, so several orders cannot overshoot it.
+    creditOnHold: db.prepare(`
+      SELECT COALESCE(SUM(total_cents), 0) AS cents FROM orders
+      WHERE shop_id = ? AND customer_tg_id = ? AND payment_method = 'credit' AND status = 'pending'`),
+    listCreditAccounts: db.prepare(`
+      SELECT a.*, COALESCE((SELECT SUM(amount_cents) FROM credit_entries e
+                            WHERE e.shop_id = a.shop_id AND e.customer_tg_id = a.customer_tg_id), 0) AS balance_cents
+      FROM credit_accounts a WHERE a.shop_id = ?
+      ORDER BY balance_cents DESC, a.customer_name`),
+    customerCreditAccounts: db.prepare(`
+      SELECT a.*, COALESCE((SELECT SUM(amount_cents) FROM credit_entries e
+                            WHERE e.shop_id = a.shop_id AND e.customer_tg_id = a.customer_tg_id), 0) AS balance_cents
+      FROM credit_accounts a WHERE a.customer_tg_id = ? ORDER BY a.shop_id`),
+    creditEntries: db.prepare(`
+      SELECT * FROM credit_entries WHERE shop_id = ? AND customer_tg_id = ? ORDER BY id DESC LIMIT ?`),
+    insertCreditEntry: db.prepare(`
+      INSERT INTO credit_entries (shop_id, customer_tg_id, amount_cents, kind, order_id, note, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`),
+    shopCustomers: db.prepare(`
+      SELECT customer_tg_id, customer_name, phone, MAX(id) AS last_order
+      FROM orders WHERE shop_id = ? GROUP BY customer_tg_id ORDER BY last_order DESC LIMIT ?`),
+    shopCustomer: db.prepare(`
+      SELECT customer_tg_id, customer_name, phone FROM orders
+      WHERE shop_id = ? AND customer_tg_id = ? ORDER BY id DESC LIMIT 1`),
     refundsDue: db.prepare(`
       SELECT o.*, s.name AS shop_name,
              (SELECT chapa_reference FROM payments WHERE order_id = o.id AND status = 'success'
@@ -363,6 +435,12 @@ export function createRepo(db: DB) {
 
       const total = cartTotal(lines);
       const online = o.paymentMethod === "chapa";
+      const onCredit = o.paymentMethod === "credit";
+      if (onCredit) {
+        const available = repo.creditAvailable(o.shopId, o.customerId);
+        if (available === undefined) throw new UserError("credit_not_allowed");
+        if (total > available) throw new UserError("credit_not_enough", { available: (available / 100).toFixed(2) });
+      }
       const r = q.insertOrder.run(
         o.shopId,
         o.customerId,
@@ -373,7 +451,7 @@ export function createRepo(db: DB) {
         o.addressText ?? null,
         total,
         online ? "awaiting_payment" : "pending",
-        online ? "chapa" : "cash",
+        online ? "chapa" : onCredit ? "credit" : "cash",
         online ? "pending" : "unpaid",
       );
       const orderId = Number(r.lastInsertRowid);
@@ -418,6 +496,10 @@ export function createRepo(db: DB) {
       const r = q.setOrderStatus.run(to, id, order.status);
       if (r.changes !== 1) return undefined;
       q.insertEvent.run(id, to, byTgId, null);
+      // A credit order is charged to the customer's account when the shop accepts it.
+      if (to === "accepted" && order.payment_method === "credit") {
+        q.insertCreditEntry.run(order.shop_id, order.customer_tg_id, order.total_cents, "charge", id, null, byTgId);
+      }
       // Stock comes back when an order will not be delivered.
       if (to === "rejected" || to === "cancelled") {
         q.returnStock.run(id, id);
@@ -427,6 +509,55 @@ export function createRepo(db: DB) {
       }
       return repo.getOrder(id);
     }),
+    // ---------- customer credit ----------
+    getCreditAccount(shopId: number, customerId: number): CreditAccount | undefined {
+      return q.getCreditAccount.get(shopId, customerId) as CreditAccount | undefined;
+    },
+    /** Gives (or changes) credit for a customer of the shop, and switches it on. */
+    setCreditLimit(shopId: number, customer: ShopCustomer, limitCents: number): CreditAccount {
+      q.upsertCreditAccount.run(shopId, customer.customer_tg_id, customer.customer_name, customer.phone, limitCents);
+      return repo.getCreditAccount(shopId, customer.customer_tg_id)!;
+    },
+    setCreditActive(shopId: number, customerId: number, active: boolean): void {
+      q.setCreditActive.run(active ? 1 : 0, shopId, customerId);
+    },
+    /** What the customer owes the shop now (accepted credit orders minus repayments). */
+    creditBalance(shopId: number, customerId: number): number {
+      return (q.creditBalance.get(shopId, customerId) as { cents: number }).cents;
+    },
+    /** How much more the customer may buy on credit, or undefined if they have no active credit. */
+    creditAvailable(shopId: number, customerId: number): number | undefined {
+      const account = repo.getCreditAccount(shopId, customerId);
+      if (!account?.active) return undefined;
+      const held = (q.creditOnHold.get(shopId, customerId) as { cents: number }).cents;
+      return Math.max(0, account.limit_cents - repo.creditBalance(shopId, customerId) - held);
+    },
+    listCreditAccounts(shopId: number): CreditAccountView[] {
+      return q.listCreditAccounts.all(shopId) as CreditAccountView[];
+    },
+    customerCreditAccounts(customerId: number): CreditAccountView[] {
+      return q.customerCreditAccounts.all(customerId) as CreditAccountView[];
+    },
+    listCreditEntries(shopId: number, customerId: number, limit = 10): CreditEntry[] {
+      return q.creditEntries.all(shopId, customerId, limit) as CreditEntry[];
+    },
+    /** The owner received money: lowers the balance. Refuses more than is owed. */
+    recordCreditPayment(shopId: number, customerId: number, cents: number, byTgId: number, note?: string): number {
+      const balance = repo.creditBalance(shopId, customerId);
+      if (!repo.getCreditAccount(shopId, customerId)) throw new UserError("credit_no_account");
+      if (cents > balance) throw new UserError("credit_payment_too_much", { owed: (balance / 100).toFixed(2) });
+      q.insertCreditEntry.run(shopId, customerId, -cents, "payment", null, note ?? null, byTgId);
+      return balance - cents;
+    },
+    /** Recent customers of a shop (from their orders), newest first. */
+    listShopCustomers(shopId: number, limit = 10): ShopCustomer[] {
+      return q.shopCustomers.all(shopId, limit) as ShopCustomer[];
+    },
+    /** A customer who has ordered from this shop, or undefined. */
+    getShopCustomer(shopId: number, customerId: number): ShopCustomer | undefined {
+      return q.shopCustomer.get(shopId, customerId) as ShopCustomer | undefined;
+    },
+
     // ---------- online payments (Chapa) ----------
     createPayment(txRef: string, orderId: number, amountCents: number): Payment {
       q.insertPayment.run(txRef, orderId, amountCents);

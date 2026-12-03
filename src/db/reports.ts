@@ -64,6 +64,12 @@ export function createReportQueries(db: DB) {
       FROM shops s
       LEFT JOIN orders o ON o.shop_id = s.id AND o.created_at >= ? AND o.created_at < ?
       GROUP BY s.id ORDER BY cents DESC, s.id`),
+    creditSold: db.prepare(`
+      SELECT COALESCE(SUM(total_cents), 0) AS cents FROM orders
+      WHERE shop_id = ? AND status = 'done' AND payment_method = 'credit' AND created_at >= ? AND created_at < ?`),
+    creditCollected: db.prepare(`
+      SELECT COALESCE(-SUM(amount_cents), 0) AS cents FROM credit_entries
+      WHERE shop_id = ? AND kind = 'payment' AND created_at >= ? AND created_at < ?`),
     csvRows: db.prepare(`
       SELECT o.id AS order_id, o.created_at, o.status, o.customer_name, o.phone,
              oi.name AS product, oi.qty, oi.unit_price_cents, o.total_cents
@@ -84,6 +90,13 @@ export function createReportQueries(db: DB) {
     },
     reportAllShops(r: Range): ShopTotal[] {
       return q.allShops.all(r.fromUtc, r.toUtc) as ShopTotal[];
+    },
+    /** Completed orders sold on credit, and repayments received, in the period. */
+    reportCredit(shopId: number, r: Range): { soldCents: number; collectedCents: number } {
+      return {
+        soldCents: (q.creditSold.get(shopId, r.fromUtc, r.toUtc) as { cents: number }).cents,
+        collectedCents: (q.creditCollected.get(shopId, r.fromUtc, r.toUtc) as { cents: number }).cents,
+      };
     },
     reportCsvRows(shopId: number, r: Range): CsvRow[] {
       return q.csvRows.all(shopId, r.fromUtc, r.toUtc) as CsvRow[];

@@ -22,6 +22,7 @@ function eventLabel(t: T, status: OrderStatus): string {
 /** How the order is paid, for the order card and the customer's order view. */
 export function paymentLabel(t: T, order: Order): string {
   if (order.payment_method === "cash") return t("payment_cash");
+  if (order.payment_method === "credit") return t("payment_credit");
   return t(`payment_${order.payment_status}` as Key);
 }
 
