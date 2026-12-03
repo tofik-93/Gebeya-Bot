@@ -1,15 +1,24 @@
 // Shop owner features: FR8 order decision, FR9 completion, FR10 products, FR11 availability.
 // FR7 (order alerts) is sent from notify.ts when a customer confirms.
-import { Composer } from "grammy";
+import { Composer, InputFile } from "grammy";
 import type { OrderStatus, Product, Shop } from "../db/repo.js";
-import { UserError } from "../errors.js";
 import { esc, money, orderCardText, STATUS_LABEL } from "../format.js";
-import { orderActionsKb, ownerMenuKb, ownerOrdersKb, ownerProductsKb, ownerShopsKb, productKb } from "../keyboards.js";
+import {
+  orderActionsKb,
+  ownerMenuKb,
+  ownerOrdersKb,
+  ownerProductsKb,
+  ownerShopsKb,
+  productKb,
+  reportKb,
+  skipNoteKb,
+} from "../keyboards.js";
 import { assertOrderOwner, assertProductOwner, assertShopOwner } from "../middleware/auth.js";
-import { notifyCustomer } from "../notify.js";
+import { notifyCustomer, sendNoteToCustomer } from "../notify.js";
+import { buildShopReport, ordersCsv, type Period, PERIOD_LABEL, shopReportText } from "../reports.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
-import { parseName, parsePrice } from "../validate.js";
+import { parseName, parseNote, parsePrice } from "../validate.js";
 
 export const owner = new Composer<BotContext>();
 
@@ -163,13 +172,18 @@ owner.callbackQuery(/^oview:(\d+)$/, async (ctx) => {
   if (order.lat != null && order.lng != null) await ctx.replyWithLocation(order.lat, order.lng);
 });
 
-const ACTIONS: Record<string, OrderStatus> = { oacc: "accepted", orej: "rejected", odone: "done" };
+const ACTIONS: Record<string, OrderStatus> = {
+  oacc: "accepted",
+  orej: "rejected",
+  oway: "on_the_way",
+  odone: "done",
+};
 
-// FR8 accept / reject, FR9 mark done.
-owner.callbackQuery(/^(oacc|orej|odone):(\d+)$/, async (ctx) => {
+// FR8 accept / reject, FR9 mark done, plus "out for delivery" for order tracking.
+owner.callbackQuery(/^(oacc|orej|oway|odone):(\d+)$/, async (ctx) => {
   const to = ACTIONS[ctx.match[1]];
   const { shop } = assertOrderOwner(ctx, Number(ctx.match[2]));
-  const updated = ctx.repo.transitionOrder(Number(ctx.match[2]), to);
+  const updated = ctx.repo.transitionOrder(Number(ctx.match[2]), to, ctx.from.id);
   if (!updated) {
     const current = ctx.repo.getOrder(Number(ctx.match[2]))!;
     await ctx.answerCallbackQuery({ text: `Already handled: ${STATUS_LABEL[current.status]}`, show_alert: true });
@@ -179,4 +193,51 @@ owner.callbackQuery(/^(oacc|orej|odone):(\d+)$/, async (ctx) => {
   await ctx.answerCallbackQuery(STATUS_LABEL[updated.status]);
   await render(ctx, orderCardText(shop, updated, ctx.repo.getOrderItems(updated.id)), orderActionsKb(updated));
   await notifyCustomer(ctx.api, shop, updated);
+
+  if (updated.status === "on_the_way") {
+    resetFlow(ctx.session);
+    ctx.session.step = "eta_note";
+    ctx.session.noteOrderId = updated.id;
+    await ctx.reply(
+      `Want to tell the customer of order #${updated.id} when to expect it? Send a short note, for example “about 20 minutes”, or tap Skip.`,
+      { reply_markup: skipNoteKb() },
+    );
+  }
+});
+
+// ---------- delivery note (order tracking) ----------
+owner.callbackQuery("skipnote", async (ctx) => {
+  resetFlow(ctx.session);
+  await ctx.answerCallbackQuery("No note sent");
+  await ctx.editMessageReplyMarkup().catch(() => undefined);
+});
+
+owner.on("message:text", async (ctx, next) => {
+  const orderId = ctx.session.noteOrderId;
+  if (ctx.session.step !== "eta_note" || !orderId) return next();
+  const { order, shop } = assertOrderOwner(ctx, orderId);
+  const note = parseNote(ctx.message.text);
+  ctx.repo.setEventNote(order.id, "on_the_way", note);
+  resetFlow(ctx.session);
+  await sendNoteToCustomer(ctx.api, shop, order, note);
+  await ctx.reply(`✅ Note sent to the customer of order #${order.id}.`);
+});
+
+// ---------- sales reports ----------
+owner.callbackQuery(/^rep:(\d+):(today|7d|month|lastmonth)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, Number(ctx.match[1]));
+  const period = ctx.match[2] as Period;
+  await ctx.answerCallbackQuery();
+  await render(ctx, shopReportText(shop, period, buildShopReport(ctx.repo, shop.id, period)), reportKb(shop.id, period));
+});
+
+owner.callbackQuery(/^repcsv:(\d+):(today|7d|month|lastmonth)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, Number(ctx.match[1]));
+  const period = ctx.match[2] as Period;
+  await ctx.answerCallbackQuery("Preparing CSV…");
+  const csv = ordersCsv(ctx.repo, shop.id, period);
+  const fileName = `orders-shop${shop.id}-${period}-${new Date().toISOString().slice(0, 10)}.csv`;
+  await ctx.replyWithDocument(new InputFile(Buffer.from(csv, "utf8"), fileName), {
+    caption: `${shop.name} — ${PERIOD_LABEL[period]}`,
+  });
 });

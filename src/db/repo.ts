@@ -1,6 +1,7 @@
 import type { DB } from "./db.js";
 import { UserError } from "../errors.js";
 import { MAX_QTY } from "../validate.js";
+import { createReportQueries } from "./reports.js";
 
 export interface Shop {
   id: number;
@@ -27,7 +28,7 @@ export interface CartLine {
   qty: number;
 }
 
-export type OrderStatus = "pending" | "accepted" | "rejected" | "done" | "cancelled";
+export type OrderStatus = "pending" | "accepted" | "on_the_way" | "rejected" | "done" | "cancelled";
 
 export interface Order {
   id: number;
@@ -42,6 +43,19 @@ export interface Order {
   status: OrderStatus;
   created_at: string;
   updated_at: string;
+}
+
+export interface OrderWithShop extends Order {
+  shop_name: string;
+}
+
+export interface OrderEvent {
+  id: number;
+  order_id: number;
+  status: OrderStatus;
+  by_tg_id: number | null;
+  note: string | null;
+  at: string;
 }
 
 export interface OrderItem {
@@ -62,10 +76,11 @@ export interface NewOrder {
   addressText?: string;
 }
 
-/** Allowed order status changes (FR8, FR9). */
+/** Allowed order status changes (FR8, FR9, order tracking). */
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ["accepted", "rejected", "cancelled"],
-  accepted: ["done"],
+  accepted: ["on_the_way", "done"],
+  on_the_way: ["done"],
   rejected: [],
   done: [],
   cancelled: [],
@@ -121,8 +136,16 @@ export function createRepo(db: DB) {
     getOrder: db.prepare("SELECT * FROM orders WHERE id = ?"),
     getOrderItems: db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY name"),
     listActiveOrders: db.prepare(
-      "SELECT * FROM orders WHERE shop_id = ? AND status IN ('pending', 'accepted') ORDER BY id",
+      "SELECT * FROM orders WHERE shop_id = ? AND status IN ('pending', 'accepted', 'on_the_way') ORDER BY id",
     ),
+    listCustomerOrders: db.prepare(`
+      SELECT o.*, s.name AS shop_name FROM orders o JOIN shops s ON s.id = o.shop_id
+      WHERE o.customer_tg_id = ? ORDER BY o.id DESC LIMIT ?`),
+    insertEvent: db.prepare("INSERT INTO order_events (order_id, status, by_tg_id, note) VALUES (?, ?, ?, ?)"),
+    getEvents: db.prepare("SELECT * FROM order_events WHERE order_id = ? ORDER BY id"),
+    setLastEventNote: db.prepare(`
+      UPDATE order_events SET note = ?
+      WHERE id = (SELECT MAX(id) FROM order_events WHERE order_id = ? AND status = ?)`),
     setOrderStatus: db.prepare(
       "UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ? AND status = ?",
     ),
@@ -226,6 +249,7 @@ export function createRepo(db: DB) {
       );
       const orderId = Number(r.lastInsertRowid);
       for (const l of lines) q.insertOrderItem.run(orderId, l.product_id, l.name, l.price_cents, l.qty);
+      q.insertEvent.run(orderId, "pending", o.customerId, null);
       q.clearCart.run(o.customerId, o.shopId);
       return repo.getOrder(orderId)!;
     }),
@@ -238,16 +262,29 @@ export function createRepo(db: DB) {
     listActiveOrders(shopId: number): Order[] {
       return q.listActiveOrders.all(shopId) as Order[];
     },
+    /** The customer's most recent orders across all shops. */
+    listCustomerOrders(customerId: number, limit = 10): OrderWithShop[] {
+      return q.listCustomerOrders.all(customerId, limit) as OrderWithShop[];
+    },
+    getOrderEvents(orderId: number): OrderEvent[] {
+      return q.getEvents.all(orderId) as OrderEvent[];
+    },
     /**
-     * Moves an order to a new status if the change is allowed.
+     * Moves an order to a new status if the change is allowed, and records it in the timeline.
      * Returns the updated order, or undefined if it was already handled.
      */
-    transitionOrder(id: number, to: OrderStatus): Order | undefined {
+    transitionOrder: db.transaction((id: number, to: OrderStatus, byTgId: number): Order | undefined => {
       const order = repo.getOrder(id);
       if (!order || !canTransition(order.status, to)) return undefined;
       const r = q.setOrderStatus.run(to, id, order.status);
-      return r.changes === 1 ? repo.getOrder(id) : undefined;
+      if (r.changes !== 1) return undefined;
+      q.insertEvent.run(id, to, byTgId, null);
+      return repo.getOrder(id);
+    }),
+    /** Attaches a note (for example a delivery time) to the latest event with this status. */
+    setEventNote(orderId: number, status: OrderStatus, note: string): void {
+      q.setLastEventNote.run(note, orderId, status);
     },
   };
-  return repo;
+  return Object.assign(repo, createReportQueries(db));
 }

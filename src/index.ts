@@ -56,13 +56,14 @@ pm.command("help", async (ctx) => {
     "/start — choose a shop",
     "/menu — the shop's menu",
     "/cart — your cart",
+    "/orders — track your orders",
     "/cancel — stop what you are doing",
     "",
     "<b>Shop owners</b>",
-    "/myshop — manage products and orders",
+    "/myshop — manage products, orders and reports",
   ];
   if (isOperator(ctx)) {
-    lines.push("", "<b>Operators</b>", "/addshop Name | owner id — add a shop", "/shops — list shops, switch on/off");
+    lines.push("", "<b>Operators</b>", "/addshop Name | owner id — add a shop", "/shops — list shops, switch on/off", "/report [today|7d|month|lastmonth] — sales of all shops");
   }
   await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
 });
@@ -95,6 +96,7 @@ await bot.api.setMyCommands([
   { command: "start", description: "Choose a shop" },
   { command: "menu", description: "Shop menu" },
   { command: "cart", description: "Your cart" },
+  { command: "orders", description: "Track your orders" },
   { command: "myshop", description: "Manage your shop (owners)" },
   { command: "cancel", description: "Cancel the current step" },
   { command: "help", description: "Help" },

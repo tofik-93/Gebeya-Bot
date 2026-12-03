@@ -4,18 +4,20 @@ import { Composer } from "grammy";
 import type { Shop } from "../db/repo.js";
 import { cartTotal } from "../db/repo.js";
 import { UserError } from "../errors.js";
-import { cartText, customerName, deliveryText, esc, itemsText, money } from "../format.js";
+import { cartText, customerName, customerOrderText, deliveryText, esc, itemsText, money } from "../format.js";
 import {
   CANCEL_TEXT,
   cartKb,
   confirmKb,
+  customerOrderKb,
+  customerOrdersKb,
   locationKb,
   phoneKb,
   productsKb,
   shopListKb,
   shopMenuKb,
 } from "../keyboards.js";
-import { sendOrderToOwner } from "../notify.js";
+import { notifyOwnerCancelled, sendOrderToOwner } from "../notify.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
 import { parseAddress, parseLocation, parsePhone } from "../validate.js";
@@ -99,7 +101,10 @@ customer.command("menu", async (ctx) => {
 });
 customer.callbackQuery("menu", async (ctx) => {
   await ctx.answerCallbackQuery();
-  await showMenu(ctx, currentShop(ctx));
+  const id = ctx.session.shopId;
+  const shop = id ? ctx.repo.getShop(id) : undefined;
+  if (shop?.is_open) await showMenu(ctx, shop);
+  else await showShopList(ctx);
 });
 
 // ---------- FR2: product list ----------
@@ -252,7 +257,50 @@ customer.callbackQuery("confirm", async (ctx) => {
   await ctx.editMessageReplyMarkup().catch(() => undefined);
   await ctx.reply(
     `✅ Order #${order.id} was sent to <b>${esc(shop.name)}</b>.\nYou will get a message when the shop accepts or rejects it.`,
-    { parse_mode: "HTML" },
+    { parse_mode: "HTML", reply_markup: customerOrderKb(order) },
   );
   await sendOrderToOwner(ctx.api, ctx.repo, shop, order);
+});
+
+// ---------- order tracking ----------
+async function showMyOrders(ctx: BotContext): Promise<void> {
+  const orders = ctx.repo.listCustomerOrders(ctx.from!.id, 10);
+  const text =
+    orders.length === 0
+      ? "📦 You have no orders yet."
+      : "📦 <b>Your recent orders</b>\n\nTap an order to see where it is.";
+  await render(ctx, text, customerOrdersKb(orders));
+}
+
+/** Loads an order that belongs to the user pressing the button. */
+function myOrder(ctx: BotContext, orderId: number) {
+  const order = ctx.repo.getOrder(orderId);
+  if (!order || order.customer_tg_id !== ctx.from!.id) throw new UserError("Order not found.");
+  return { order, shop: ctx.repo.getShop(order.shop_id)! };
+}
+
+async function showOrder(ctx: BotContext, orderId: number): Promise<void> {
+  const { order, shop } = myOrder(ctx, orderId);
+  const text = customerOrderText(shop.name, order, ctx.repo.getOrderItems(order.id), ctx.repo.getOrderEvents(order.id));
+  await render(ctx, text, customerOrderKb(order));
+}
+
+customer.command("orders", showMyOrders);
+customer.callbackQuery("myorders", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showMyOrders(ctx);
+});
+
+customer.callbackQuery(/^corder:(\d+)$/, async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await showOrder(ctx, matchId(ctx));
+});
+
+customer.callbackQuery(/^ccancel:(\d+)$/, async (ctx) => {
+  const { shop } = myOrder(ctx, matchId(ctx));
+  const cancelled = ctx.repo.transitionOrder(matchId(ctx), "cancelled", ctx.from.id);
+  if (!cancelled) throw new UserError("This order can no longer be cancelled: the shop has already handled it.");
+  await ctx.answerCallbackQuery("Order cancelled");
+  await showOrder(ctx, cancelled.id);
+  await notifyOwnerCancelled(ctx.api, shop, cancelled);
 });

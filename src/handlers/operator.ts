@@ -6,6 +6,7 @@ import { assertOperator } from "../middleware/auth.js";
 import type { BotContext } from "../session.js";
 import { matchId, render } from "../ui.js";
 import { parseAddShop } from "../validate.js";
+import { allShopsReportText, isPeriod, periodRange, PERIODS } from "../reports.js";
 
 export const operator = new Composer<BotContext>();
 
@@ -65,4 +66,15 @@ operator.callbackQuery(/^stog:(\d+)$/, async (ctx) => {
   ctx.repo.setShopOpen(shop.id, !shop.is_open);
   await ctx.answerCallbackQuery(`${shop.name} is now ${shop.is_open ? "closed" : "open"}`);
   await showShops(ctx);
+});
+
+// Sales report across all shops: /report [today|7d|month|lastmonth]
+operator.command("report", async (ctx) => {
+  assertOperator(ctx);
+  const arg = ctx.match.trim() || "today";
+  if (!isPeriod(arg)) {
+    await ctx.reply(`Usage: /report [${PERIODS.join("|")}]`);
+    return;
+  }
+  await ctx.reply(allShopsReportText(arg, ctx.repo.reportAllShops(periodRange(arg))), { parse_mode: "HTML" });
 });

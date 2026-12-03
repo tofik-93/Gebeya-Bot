@@ -1,4 +1,4 @@
-import type { CartLine, Order, OrderItem, OrderStatus, Shop } from "./db/repo.js";
+import type { CartLine, Order, OrderEvent, OrderItem, OrderStatus, Shop } from "./db/repo.js";
 import { cartTotal } from "./db/repo.js";
 
 export function esc(text: string): string {
@@ -13,10 +13,53 @@ export function money(cents: number): string {
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   pending: "⏳ Waiting for the shop",
   accepted: "✅ Accepted",
+  on_the_way: "🚚 On the way",
   rejected: "❌ Rejected",
   done: "🏁 Done",
   cancelled: "🚫 Cancelled",
 };
+
+/**
+ * Converts SQLite's UTC "YYYY-MM-DD HH:MM:SS" to Addis Ababa time:
+ * "4 Dec, 14:05", or "2026-12-04 14:05" when iso is true.
+ */
+export function addisTime(sqlUtc: string, iso = false): string {
+  const local = new Date(Date.parse(`${sqlUtc.replace(" ", "T")}Z`) + 3 * 60 * 60 * 1000);
+  if (Number.isNaN(local.getTime())) return sqlUtc;
+  if (iso) return local.toISOString().slice(0, 16).replace("T", " ");
+  const month = local.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  const hh = String(local.getUTCHours()).padStart(2, "0");
+  const mm = String(local.getUTCMinutes()).padStart(2, "0");
+  return `${local.getUTCDate()} ${month}, ${hh}:${mm}`;
+}
+
+const EVENT_LABEL: Record<OrderStatus, string> = {
+  pending: "🛒 Order placed",
+  accepted: "✅ Accepted by the shop",
+  on_the_way: "🚚 Out for delivery",
+  rejected: "❌ Rejected by the shop",
+  done: "🏁 Delivered",
+  cancelled: "🚫 Cancelled",
+};
+
+/** Order details and timeline for the customer (order tracking). */
+export function customerOrderText(shopName: string, order: Order, items: OrderItem[], events: OrderEvent[]): string {
+  const timeline = events.map((e) => {
+    const note = e.note ? `\n    <i>“${esc(e.note)}”</i>` : "";
+    return `${EVENT_LABEL[e.status] ?? e.status} — ${addisTime(e.at)}${note}`;
+  });
+  return [
+    `🧾 <b>Order #${order.id}</b> — ${STATUS_LABEL[order.status]}`,
+    `🏪 ${esc(shopName)}`,
+    "",
+    itemsText(items),
+    "",
+    `<b>Total: ${money(order.total_cents)}</b>`,
+    "",
+    "<b>Timeline</b>",
+    ...timeline,
+  ].join("\n");
+}
 
 export function mapsLink(lat: number, lng: number): string {
   return `https://maps.google.com/?q=${lat},${lng}`;
@@ -59,7 +102,7 @@ export function orderCardText(shop: Shop, order: Order, items: OrderItem[]): str
     `📞 ${esc(order.phone)}`,
     deliveryText({ lat: order.lat, lng: order.lng, addressText: order.address_text }),
     "",
-    `<i>Placed ${order.created_at} UTC</i>`,
+    `<i>Placed ${addisTime(order.created_at)}</i>`,
   ].join("\n");
 }
 

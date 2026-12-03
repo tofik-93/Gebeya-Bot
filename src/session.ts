@@ -11,7 +11,9 @@ export type Step =
   | "add_name"
   | "add_price"
   | "edit_name"
-  | "edit_price";
+  | "edit_price"
+  // shop owner delivery note (order tracking)
+  | "eta_note";
 
 export interface CheckoutDraft {
   phone?: string;
@@ -32,6 +34,8 @@ export interface SessionData {
   step?: Step;
   checkout?: CheckoutDraft;
   draft?: ProductDraft;
+  /** The order an owner is writing a delivery note for. */
+  noteOrderId?: number;
 }
 
 export type BotContext = Context & SessionFlavor<SessionData> & { repo: Repo };
@@ -44,6 +48,7 @@ export function resetFlow(session: SessionData): void {
   session.step = undefined;
   session.checkout = undefined;
   session.draft = undefined;
+  session.noteOrderId = undefined;
 }
 
 /** Keeps grammY sessions in the same SQLite database so they survive restarts. */

@@ -110,10 +110,10 @@ describe("orders", () => {
     const order = repo.placeOrder({
       shopId: shop.id, customerId: CUSTOMER, customerName: "A", phone: "0911223344", addressText: "Bole, near Edna Mall",
     });
-    expect(repo.transitionOrder(order.id, "done")).toBeUndefined(); // must be accepted first
-    expect(repo.transitionOrder(order.id, "accepted")!.status).toBe("accepted");
-    expect(repo.transitionOrder(order.id, "rejected")).toBeUndefined(); // already accepted
-    expect(repo.transitionOrder(order.id, "done")!.status).toBe("done");
+    expect(repo.transitionOrder(order.id, "done", OWNER)).toBeUndefined(); // must be accepted first
+    expect(repo.transitionOrder(order.id, "accepted", OWNER)!.status).toBe("accepted");
+    expect(repo.transitionOrder(order.id, "rejected", OWNER)).toBeUndefined(); // already accepted
+    expect(repo.transitionOrder(order.id, "done", OWNER)!.status).toBe("done");
     expect(repo.listActiveOrders(shop.id)).toHaveLength(0);
   });
 });

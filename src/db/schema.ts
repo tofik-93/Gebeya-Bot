@@ -1,3 +1,4 @@
+// The v1 schema. It is migration step 1 in migrations.ts: do not edit it, add a new migration instead.
 // FR14: all shops, products and orders are stored in SQLite.
 // Money is stored as integer cents (santim) to avoid floating-point errors.
 export const SCHEMA = `

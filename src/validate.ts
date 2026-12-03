@@ -64,6 +64,13 @@ export function parseLocation(lat: number, lng: number): { lat: number; lng: num
   return { lat, lng };
 }
 
+/** A short message from the owner to the customer, such as an expected delivery time. */
+export function parseNote(input: string): string {
+  const clean = input.trim().replace(/\s+/g, " ");
+  if (clean.length < 1 || clean.length > 200) throw new UserError("Please keep the note under 200 characters.");
+  return clean;
+}
+
 /** Parses "/addshop Shop Name | 123456789". */
 export function parseAddShop(input: string): { name: string; ownerId: number } {
   const parts = input.split("|");
