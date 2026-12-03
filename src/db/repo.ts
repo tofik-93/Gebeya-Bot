@@ -2,6 +2,7 @@ import type { DB } from "./db.js";
 import { UserError } from "../errors.js";
 import { MAX_QTY } from "../validate.js";
 import { createReportQueries } from "./reports.js";
+import { isLang, type Lang } from "../i18n/index.js";
 
 export interface Shop {
   id: number;
@@ -17,6 +18,8 @@ export interface Product {
   name: string;
   price_cents: number;
   is_available: 0 | 1;
+  /** null = stock is not tracked for this product. */
+  stock: number | null;
   created_at: string;
 }
 
@@ -24,11 +27,53 @@ export interface CartLine {
   product_id: number;
   name: string;
   price_cents: number;
+  /** 1 only if the owner marked it available and it is not sold out. */
   is_available: 0 | 1;
+  stock: number | null;
   qty: number;
 }
 
-export type OrderStatus = "pending" | "accepted" | "on_the_way" | "rejected" | "done" | "cancelled";
+/** Customers see "only N left" at or below this. */
+export const FEW_LEFT = 5;
+/** The owner is warned when stock drops to or below this. */
+export const LOW_STOCK = 3;
+
+/** True if the cart wants more than is in stock. */
+export function overStock(l: { qty: number; stock: number | null }): boolean {
+  return l.stock !== null && l.qty > l.stock;
+}
+
+export type OrderStatus =
+  | "awaiting_payment"
+  | "pending"
+  | "accepted"
+  | "on_the_way"
+  | "rejected"
+  | "done"
+  | "cancelled";
+
+export type PaymentMethod = "cash" | "chapa" | "credit";
+export type PaymentStatus = "unpaid" | "pending" | "paid" | "failed" | "refund_due" | "refunded";
+
+export interface Payment {
+  tx_ref: string;
+  order_id: number;
+  amount_cents: number;
+  currency: string;
+  status: "pending" | "success" | "failed";
+  checkout_url: string | null;
+  chapa_reference: string | null;
+  verify_json: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Result of recording a confirmed online payment. */
+export type PaidResult =
+  | { kind: "paid"; order: Order } // the order now goes to the shop
+  | { kind: "already"; order: Order } // this payment was recorded before (duplicate webhook)
+  | { kind: "late"; order: Order } // paid after the order was cancelled or expired: refund due
+  | { kind: "duplicate"; order: Order }; // a second payment for an order already paid: refund that payment
 
 export interface Order {
   id: number;
@@ -41,6 +86,8 @@ export interface Order {
   address_text: string | null;
   total_cents: number;
   status: OrderStatus;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
   created_at: string;
   updated_at: string;
 }
@@ -74,10 +121,13 @@ export interface NewOrder {
   lat?: number;
   lng?: number;
   addressText?: string;
+  /** Default cash. Online orders start as awaiting_payment and reach the shop once paid. */
+  paymentMethod?: "cash" | "chapa";
 }
 
 /** Allowed order status changes (FR8, FR9, order tracking). */
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  awaiting_payment: ["pending", "cancelled"],
   pending: ["accepted", "rejected", "cancelled"],
   accepted: ["on_the_way", "done"],
   on_the_way: ["done"],
@@ -98,6 +148,10 @@ export type Repo = ReturnType<typeof createRepo>;
 
 export function createRepo(db: DB) {
   const q = {
+    getUserLang: db.prepare("SELECT lang FROM users WHERE tg_id = ?"),
+    setUserLang: db.prepare(`
+      INSERT INTO users (tg_id, lang) VALUES (?, ?)
+      ON CONFLICT (tg_id) DO UPDATE SET lang = excluded.lang, updated_at = datetime('now')`),
     insertShop: db.prepare("INSERT INTO shops (name, owner_tg_id) VALUES (?, ?)"),
     getShop: db.prepare("SELECT * FROM shops WHERE id = ?"),
     listShops: db.prepare("SELECT * FROM shops ORDER BY id"),
@@ -109,14 +163,26 @@ export function createRepo(db: DB) {
     getProduct: db.prepare("SELECT * FROM products WHERE id = ?"),
     listProducts: db.prepare("SELECT * FROM products WHERE shop_id = ? ORDER BY name"),
     listAvailableProducts: db.prepare(
-      "SELECT * FROM products WHERE shop_id = ? AND is_available = 1 ORDER BY name",
+      "SELECT * FROM products WHERE shop_id = ? AND is_available = 1 AND (stock IS NULL OR stock > 0) ORDER BY name",
     ),
     setProductName: db.prepare("UPDATE products SET name = ? WHERE id = ?"),
     setProductPrice: db.prepare("UPDATE products SET price_cents = ? WHERE id = ?"),
     setProductAvailable: db.prepare("UPDATE products SET is_available = ? WHERE id = ?"),
+    setProductStock: db.prepare("UPDATE products SET stock = ? WHERE id = ?"),
+    takeStock: db.prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock IS NOT NULL AND stock >= ?"),
+    returnStock: db.prepare(`
+      UPDATE products SET stock = stock + (
+        SELECT qty FROM order_items WHERE order_id = ? AND product_id = products.id AND stock_taken = 1)
+      WHERE stock IS NOT NULL
+        AND id IN (SELECT product_id FROM order_items WHERE order_id = ? AND stock_taken = 1)`),
+    lowStockInOrder: db.prepare(`
+      SELECT p.* FROM order_items oi JOIN products p ON p.id = oi.product_id
+      WHERE oi.order_id = ? AND oi.stock_taken = 1 AND p.stock IS NOT NULL AND p.stock <= ?
+      ORDER BY p.stock, p.name`),
 
     getCart: db.prepare(`
-      SELECT c.product_id, p.name, p.price_cents, p.is_available, c.qty
+      SELECT c.product_id, p.name, p.price_cents, p.stock, c.qty,
+             CASE WHEN p.is_available = 1 AND (p.stock IS NULL OR p.stock > 0) THEN 1 ELSE 0 END AS is_available
       FROM cart_items c JOIN products p ON p.id = c.product_id
       WHERE c.user_tg_id = ? AND c.shop_id = ?
       ORDER BY p.name`),
@@ -126,12 +192,39 @@ export function createRepo(db: DB) {
       ON CONFLICT (user_tg_id, product_id) DO UPDATE SET qty = excluded.qty`),
     deleteCartItem: db.prepare("DELETE FROM cart_items WHERE user_tg_id = ? AND product_id = ?"),
     clearCart: db.prepare("DELETE FROM cart_items WHERE user_tg_id = ? AND shop_id = ?"),
+    restoreCart: db.prepare(`
+      INSERT INTO cart_items (user_tg_id, shop_id, product_id, qty)
+        SELECT o.customer_tg_id, o.shop_id, oi.product_id, oi.qty
+        FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE oi.order_id = ?
+      ON CONFLICT (user_tg_id, product_id) DO UPDATE SET qty = MIN(99, cart_items.qty + excluded.qty)`),
 
     insertOrder: db.prepare(`
-      INSERT INTO orders (shop_id, customer_tg_id, customer_name, phone, lat, lng, address_text, total_cents)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+      INSERT INTO orders (shop_id, customer_tg_id, customer_name, phone, lat, lng, address_text, total_cents,
+                          status, payment_method, payment_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    setPaymentStatus: db.prepare("UPDATE orders SET payment_status = ?, updated_at = datetime('now') WHERE id = ?"),
+    insertPayment: db.prepare("INSERT INTO payments (tx_ref, order_id, amount_cents) VALUES (?, ?, ?)"),
+    setCheckoutUrl: db.prepare("UPDATE payments SET checkout_url = ? WHERE tx_ref = ?"),
+    getPayment: db.prepare("SELECT * FROM payments WHERE tx_ref = ?"),
+    latestPayment: db.prepare("SELECT * FROM payments WHERE order_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1"),
+    pendingPayments: db.prepare(`
+      SELECT p.* FROM payments p JOIN orders o ON o.id = p.order_id
+      WHERE p.status = 'pending' AND o.status = 'awaiting_payment' ORDER BY p.created_at`),
+    expiredOrders: db.prepare(
+      "SELECT * FROM orders WHERE status = 'awaiting_payment' AND created_at < ? ORDER BY id",
+    ),
+    finishPayment: db.prepare(`
+      UPDATE payments SET status = ?, chapa_reference = COALESCE(?, chapa_reference), verify_json = ?,
+                          updated_at = datetime('now')
+      WHERE tx_ref = ?`),
+    refundsDue: db.prepare(`
+      SELECT o.*, s.name AS shop_name,
+             (SELECT chapa_reference FROM payments WHERE order_id = o.id AND status = 'success'
+              ORDER BY updated_at DESC LIMIT 1) AS chapa_reference
+      FROM orders o JOIN shops s ON s.id = o.shop_id
+      WHERE o.payment_status = 'refund_due' ORDER BY o.id`),
     insertOrderItem: db.prepare(
-      "INSERT INTO order_items (order_id, product_id, name, unit_price_cents, qty) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO order_items (order_id, product_id, name, unit_price_cents, qty, stock_taken) VALUES (?, ?, ?, ?, ?, ?)",
     ),
     getOrder: db.prepare("SELECT * FROM orders WHERE id = ?"),
     getOrderItems: db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY name"),
@@ -193,6 +286,14 @@ export function createRepo(db: DB) {
     setProductAvailable(id: number, available: boolean): void {
       q.setProductAvailable.run(available ? 1 : 0, id);
     },
+    /** Sets the stock count, or null to stop tracking stock for the product. */
+    setProductStock(id: number, stock: number | null): void {
+      q.setProductStock.run(stock, id);
+    },
+    /** Tracked products in this order that are now low or sold out. */
+    lowStockInOrder(orderId: number): Product[] {
+      return q.lowStockInOrder.all(orderId, LOW_STOCK) as Product[];
+    },
 
     // ---------- cart (FR3) ----------
     getCart(userId: number, shopId: number): CartLine[] {
@@ -206,12 +307,17 @@ export function createRepo(db: DB) {
       const row = q.getCartQty.get(userId, product.id) as { qty: number } | undefined;
       const current = row?.qty ?? 0;
       const next = current + delta;
-      if (next > MAX_QTY) throw new UserError(`You can order at most ${MAX_QTY} of one product.`);
+      if (next > MAX_QTY) throw new UserError("err_max_qty", { max: MAX_QTY });
       if (next <= 0) {
         q.deleteCartItem.run(userId, product.id);
         return 0;
       }
-      if (delta > 0 && !product.is_available) throw new UserError("This product is not available right now.");
+      if (delta > 0) {
+        if (!product.is_available || product.stock === 0) throw new UserError("err_unavailable", { name: product.name });
+        if (product.stock !== null && next > product.stock) {
+          throw new UserError("err_only_left", { stock: product.stock, name: product.name });
+        }
+      }
       q.upsertCart.run(userId, product.shop_id, product.id, next);
       return next;
     },
@@ -221,22 +327,42 @@ export function createRepo(db: DB) {
     clearCart(userId: number, shopId: number): void {
       q.clearCart.run(userId, shopId);
     },
+    /** Puts an order's items back in the customer's cart (when its online payment could not start). */
+    restoreCart(orderId: number): void {
+      q.restoreCart.run(orderId);
+    },
+
+    // ---------- users (languages) ----------
+    getUserLang(tgId: number): Lang | undefined {
+      const row = q.getUserLang.get(tgId) as { lang: string } | undefined;
+      return isLang(row?.lang) ? row.lang : undefined;
+    },
+    setUserLang(tgId: number, lang: Lang): void {
+      q.setUserLang.run(tgId, lang);
+    },
+    /** The language to use for a message to someone else: their choice, or English. */
+    langOf(tgId: number): Lang {
+      return repo.getUserLang(tgId) ?? "en";
+    },
 
     // ---------- orders (FR5–FR9) ----------
     /** Creates the order from the customer's cart in one transaction and empties the cart. */
     placeOrder: db.transaction((o: NewOrder): Order => {
       const lines = repo.getCart(o.customerId, o.shopId);
-      if (lines.length === 0) throw new UserError("Your cart is empty.");
+      if (lines.length === 0) throw new UserError("err_cart_empty");
       const unavailable = lines.filter((l) => !l.is_available);
       if (unavailable.length > 0) {
-        throw new UserError(
-          `Not available any more: ${unavailable.map((l) => l.name).join(", ")}. Please remove it from your cart.`,
-        );
+        throw new UserError("err_not_available_any_more", { names: unavailable.map((l) => l.name).join(", ") });
+      }
+      const short = lines.filter(overStock);
+      if (short.length > 0) {
+        throw new UserError("err_not_enough_stock", { names: short.map((l) => `${l.name} (${l.stock})`).join(", ") });
       }
       const hasLocation = o.lat !== undefined && o.lng !== undefined;
-      if (!hasLocation && !o.addressText) throw new UserError("A delivery location is required.");
+      if (!hasLocation && !o.addressText) throw new UserError("err_location_required");
 
       const total = cartTotal(lines);
+      const online = o.paymentMethod === "chapa";
       const r = q.insertOrder.run(
         o.shopId,
         o.customerId,
@@ -246,10 +372,23 @@ export function createRepo(db: DB) {
         hasLocation ? o.lng : null,
         o.addressText ?? null,
         total,
+        online ? "awaiting_payment" : "pending",
+        online ? "chapa" : "cash",
+        online ? "pending" : "unpaid",
       );
       const orderId = Number(r.lastInsertRowid);
-      for (const l of lines) q.insertOrderItem.run(orderId, l.product_id, l.name, l.price_cents, l.qty);
-      q.insertEvent.run(orderId, "pending", o.customerId, null);
+      for (const l of lines) {
+        let taken = 0;
+        if (l.stock !== null) {
+          // Conditional update: fails (and rolls back the whole order) if stock ran out meanwhile.
+          if (q.takeStock.run(l.qty, l.product_id, l.qty).changes !== 1) {
+            throw new UserError("err_stock_ran_out", { name: l.name });
+          }
+          taken = 1;
+        }
+        q.insertOrderItem.run(orderId, l.product_id, l.name, l.price_cents, l.qty, taken);
+      }
+      q.insertEvent.run(orderId, online ? "awaiting_payment" : "pending", o.customerId, null);
       q.clearCart.run(o.customerId, o.shopId);
       return repo.getOrder(orderId)!;
     }),
@@ -273,14 +412,81 @@ export function createRepo(db: DB) {
      * Moves an order to a new status if the change is allowed, and records it in the timeline.
      * Returns the updated order, or undefined if it was already handled.
      */
-    transitionOrder: db.transaction((id: number, to: OrderStatus, byTgId: number): Order | undefined => {
+    transitionOrder: db.transaction((id: number, to: OrderStatus, byTgId: number | null): Order | undefined => {
       const order = repo.getOrder(id);
       if (!order || !canTransition(order.status, to)) return undefined;
       const r = q.setOrderStatus.run(to, id, order.status);
       if (r.changes !== 1) return undefined;
       q.insertEvent.run(id, to, byTgId, null);
+      // Stock comes back when an order will not be delivered.
+      if (to === "rejected" || to === "cancelled") {
+        q.returnStock.run(id, id);
+        // Money already taken online must go back to the customer.
+        if (order.payment_status === "paid") q.setPaymentStatus.run("refund_due", id);
+        else if (order.payment_status === "pending") q.setPaymentStatus.run("failed", id);
+      }
       return repo.getOrder(id);
     }),
+    // ---------- online payments (Chapa) ----------
+    createPayment(txRef: string, orderId: number, amountCents: number): Payment {
+      q.insertPayment.run(txRef, orderId, amountCents);
+      return repo.getPayment(txRef)!;
+    },
+    setCheckoutUrl(txRef: string, url: string): void {
+      q.setCheckoutUrl.run(url, txRef);
+    },
+    getPayment(txRef: string): Payment | undefined {
+      return q.getPayment.get(txRef) as Payment | undefined;
+    },
+    latestPayment(orderId: number): Payment | undefined {
+      return q.latestPayment.get(orderId) as Payment | undefined;
+    },
+    /** Payments still waiting for Chapa, on orders still waiting for payment. */
+    listPendingPayments(): Payment[] {
+      return q.pendingPayments.all() as Payment[];
+    },
+    /** Orders waiting for payment that were placed before this UTC time. */
+    listExpiredAwaiting(beforeUtc: string): Order[] {
+      return q.expiredOrders.all(beforeUtc) as Order[];
+    },
+    markPaymentFailed(txRef: string, verifyJson: string): void {
+      q.finishPayment.run("failed", null, verifyJson, txRef);
+    },
+    /**
+     * Records a payment that Chapa's verify API confirmed. Idempotent: a second call for the same
+     * tx_ref changes nothing. A payment for an order that already expired is marked refund_due.
+     */
+    markPaid: db.transaction((txRef: string, reference: string | null, verifyJson: string): PaidResult | undefined => {
+      const payment = repo.getPayment(txRef);
+      if (!payment) return undefined;
+      const order = repo.getOrder(payment.order_id)!;
+      if (payment.status === "success") return { kind: "already", order };
+      q.finishPayment.run("success", reference, verifyJson, txRef);
+      if (order.status === "awaiting_payment") {
+        q.setPaymentStatus.run("paid", order.id);
+        repo.transitionOrder(order.id, "pending", null);
+        return { kind: "paid", order: repo.getOrder(order.id)! };
+      }
+      // A second payment for an order that is already paid and still going: the order stays paid;
+      // the operator is told to refund this extra payment.
+      if (order.payment_status === "paid" && order.status !== "rejected" && order.status !== "cancelled") {
+        return { kind: "duplicate", order };
+      }
+      // Paid after the order was cancelled or expired: the money goes back.
+      q.setPaymentStatus.run("refund_due", order.id);
+      return { kind: "late", order: repo.getOrder(order.id)! };
+    }),
+    listRefundsDue(): (Order & { shop_name: string; chapa_reference: string | null })[] {
+      return q.refundsDue.all() as (Order & { shop_name: string; chapa_reference: string | null })[];
+    },
+    /** The operator refunded the money in the Chapa dashboard. */
+    markRefunded(orderId: number): Order | undefined {
+      const order = repo.getOrder(orderId);
+      if (!order || order.payment_status !== "refund_due") return undefined;
+      q.setPaymentStatus.run("refunded", orderId);
+      return repo.getOrder(orderId);
+    },
+
     /** Attaches a note (for example a delivery time) to the latest event with this status. */
     setEventNote(orderId: number, status: OrderStatus, note: string): void {
       q.setLastEventNote.run(note, orderId, status);

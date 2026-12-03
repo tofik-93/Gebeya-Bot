@@ -25,7 +25,7 @@ describe("migrations", () => {
     expect(db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
 
     const repo = createRepo(db);
-    expect(repo.getOrder(1)!.customer_name).toBe("Almaz");
+    expect(repo.getOrder(1)).toMatchObject({ customer_name: "Almaz", payment_method: "cash", payment_status: "unpaid" });
     expect(repo.getOrderItems(1)).toHaveLength(1);
     expect(repo.getOrderEvents(1).map((e) => e.status)).toEqual(["pending", "accepted"]);
 

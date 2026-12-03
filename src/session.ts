@@ -1,6 +1,8 @@
 import type { Context, SessionFlavor, StorageAdapter } from "grammy";
 import type { DB } from "./db/db.js";
 import type { Repo } from "./db/repo.js";
+import type { T } from "./i18n/index.js";
+import type { PaymentService } from "./payments/service.js";
 
 export type Step =
   // customer checkout (FR4, FR5)
@@ -12,6 +14,7 @@ export type Step =
   | "add_price"
   | "edit_name"
   | "edit_price"
+  | "edit_stock"
   // shop owner delivery note (order tracking)
   | "eta_note";
 
@@ -36,9 +39,18 @@ export interface SessionData {
   draft?: ProductDraft;
   /** The order an owner is writing a delivery note for. */
   noteOrderId?: number;
+  /** A /start payload kept while a new user picks their language. */
+  pendingStart?: string;
 }
 
-export type BotContext = Context & SessionFlavor<SessionData> & { repo: Repo };
+export type BotContext = Context &
+  SessionFlavor<SessionData> & {
+    repo: Repo;
+    /** Translates into the user's language. */
+    t: T;
+    /** Online payment; undefined when Chapa is not set up. */
+    pay?: PaymentService;
+  };
 
 export function initialSession(): SessionData {
   return {};

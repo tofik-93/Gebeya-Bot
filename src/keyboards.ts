@@ -1,9 +1,19 @@
 import { InlineKeyboard, Keyboard } from "grammy";
-import type { CartLine, Order, OrderWithShop, Product, Shop } from "./db/repo.js";
-import { money, STATUS_LABEL } from "./format.js";
-import { PERIOD_LABEL, PERIODS, type Period } from "./reports.js";
+import { type CartLine, FEW_LEFT, type Order, type OrderWithShop, type Product, type Shop } from "./db/repo.js";
+import { money, statusLabel } from "./format.js";
+import { LANG_NAMES, LANGS, type T, tr } from "./i18n/index.js";
+import { PERIODS, type Period, periodLabel } from "./reports.js";
 
-export const CANCEL_TEXT = "❌ Cancel";
+/** The reply-keyboard cancel button, in any language (the user may switch language mid-checkout). */
+export function isCancelText(text: string): boolean {
+  return LANGS.some((lang) => tr(lang, "btn_cancel") === text);
+}
+
+export function languageKb(): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const lang of LANGS) kb.text(LANG_NAMES[lang], `lang:${lang}`);
+  return kb;
+}
 
 // ---------- customer ----------
 export function shopListKb(shops: Shop[]): InlineKeyboard {
@@ -12,22 +22,25 @@ export function shopListKb(shops: Shop[]): InlineKeyboard {
   return kb;
 }
 
-export function shopMenuKb(cartCount: number): InlineKeyboard {
+export function shopMenuKb(t: T, cartCount: number): InlineKeyboard {
   return new InlineKeyboard()
-    .text("🛍 Products", "products")
-    .text(`🛒 Cart (${cartCount})`, "cart")
+    .text(t("btn_products"), "products")
+    .text(t("btn_cart", { n: cartCount }), "cart")
     .row()
-    .text("📦 My orders", "myorders")
-    .text("🏪 Other shops", "shoplist");
+    .text(t("btn_my_orders"), "myorders")
+    .text(t("btn_other_shops"), "shoplist");
 }
 
-export function productsKb(products: Product[], cartCount: number): InlineKeyboard {
+export function productsKb(t: T, products: Product[], cartCount: number): InlineKeyboard {
   const kb = new InlineKeyboard();
-  for (const p of products) kb.text(`➕ ${p.name} — ${money(p.price_cents)}`, `add:${p.id}`).row();
-  return kb.text(`🛒 Cart (${cartCount})`, "cart").text("⬅️ Menu", "menu");
+  for (const p of products) {
+    const few = p.stock !== null && p.stock <= FEW_LEFT ? t("few_left", { n: p.stock }) : "";
+    kb.text(`➕ ${p.name} — ${money(p.price_cents, t.lang)}${few}`, `add:${p.id}`).row();
+  }
+  return kb.text(t("btn_cart", { n: cartCount }), "cart").text(t("btn_menu"), "menu");
 }
 
-export function cartKb(lines: CartLine[]): InlineKeyboard {
+export function cartKb(t: T, lines: CartLine[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const l of lines) {
     kb.text("➖", `dec:${l.product_id}`)
@@ -36,34 +49,70 @@ export function cartKb(lines: CartLine[]): InlineKeyboard {
       .text("🗑", `rm:${l.product_id}`)
       .row();
   }
-  if (lines.length > 0) kb.text("✅ Checkout", "checkout").row();
-  return kb.text("🛍 Products", "products").text("⬅️ Menu", "menu");
+  if (lines.length > 0) kb.text(t("btn_checkout"), "checkout").row();
+  return kb.text(t("btn_products"), "products").text(t("btn_menu"), "menu");
 }
 
-export function phoneKb(): Keyboard {
-  return new Keyboard().requestContact("📱 Share my phone number").row().text(CANCEL_TEXT).resized().oneTime();
+export function phoneKb(t: T): Keyboard {
+  return new Keyboard().requestContact(t("btn_share_phone")).row().text(t("btn_cancel")).resized().oneTime();
 }
 
-export function locationKb(): Keyboard {
-  return new Keyboard().requestLocation("📍 Send my location").row().text(CANCEL_TEXT).resized().oneTime();
+export function locationKb(t: T): Keyboard {
+  return new Keyboard().requestLocation(t("btn_send_location")).row().text(t("btn_cancel")).resized().oneTime();
 }
 
-export function confirmKb(): InlineKeyboard {
-  return new InlineKeyboard().text("✅ Confirm order", "confirm").text("❌ Cancel", "cancel_checkout");
+export function confirmKb(t: T): InlineKeyboard {
+  return new InlineKeyboard().text(t("btn_confirm_order"), "confirm").text(t("btn_cancel"), "cancel_checkout");
 }
 
-export function customerOrdersKb(orders: OrderWithShop[]): InlineKeyboard {
+export function customerOrdersKb(t: T, orders: OrderWithShop[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const o of orders) {
-    kb.text(`#${o.id} · ${o.shop_name} · ${STATUS_LABEL[o.status]}`, `corder:${o.id}`).row();
+    kb.text(`#${o.id} · ${o.shop_name} · ${statusLabel(t, o.status)}`, `corder:${o.id}`).row();
   }
-  return kb.text("⬅️ Menu", "menu");
+  return kb.text(t("btn_menu"), "menu");
 }
 
-export function customerOrderKb(order: Order): InlineKeyboard {
+export function customerOrderKb(t: T, order: Order): InlineKeyboard {
   const kb = new InlineKeyboard();
-  if (order.status === "pending") kb.text("🚫 Cancel order", `ccancel:${order.id}`).row();
-  return kb.text("🔄 Refresh", `corder:${order.id}`).text("⬅️ My orders", "myorders");
+  if (order.status === "awaiting_payment") {
+    kb.text(t("btn_pay_retry"), `paylink:${order.id}`).text(t("btn_check_payment"), `paycheck:${order.id}`).row();
+  }
+  if (order.status === "pending" || order.status === "awaiting_payment") {
+    kb.text(t("btn_cancel_order"), `ccancel:${order.id}`).row();
+  }
+  return kb.text(t("btn_refresh"), `corder:${order.id}`).text(t("btn_back_my_orders"), "myorders");
+}
+
+/** Payment choice under the order summary. Online payment is offered only when Chapa is set up. */
+export function confirmPayKb(t: T): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(t("btn_pay_cash"), "confirm")
+    .row()
+    .text(t("btn_pay_online"), "confirm_pay")
+    .row()
+    .text(t("btn_cancel"), "cancel_checkout");
+}
+
+/** The checkout link, a "check" button and cancel, for an order awaiting payment. */
+export function payKb(t: T, orderId: number, checkoutUrl: string, totalText: string): InlineKeyboard {
+  return new InlineKeyboard()
+    .url(t("btn_pay_now", { total: totalText }), checkoutUrl)
+    .row()
+    .text(t("btn_check_payment"), `paycheck:${orderId}`)
+    .row()
+    .text(t("btn_cancel_order"), `ccancel:${orderId}`);
+}
+
+export function payRetryKb(t: T, orderId: number): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(t("btn_pay_retry"), `paylink:${orderId}`)
+    .row()
+    .text(t("btn_cancel_order"), `ccancel:${orderId}`);
+}
+
+export function trackKb(t: T, orderId: number): InlineKeyboard {
+  return new InlineKeyboard().text(t("btn_track"), `corder:${orderId}`);
 }
 
 // ---------- shop owner ----------
@@ -73,72 +122,86 @@ export function ownerShopsKb(shops: Shop[]): InlineKeyboard {
   return kb;
 }
 
-export function ownerMenuKb(shop: Shop): InlineKeyboard {
+export function ownerMenuKb(t: T, shop: Shop): InlineKeyboard {
   return new InlineKeyboard()
-    .text("📦 Products", `oprods:${shop.id}`)
-    .text("➕ Add product", `oadd:${shop.id}`)
+    .text(t("btn_products"), `oprods:${shop.id}`)
+    .text(t("btn_add_product"), `oadd:${shop.id}`)
     .row()
-    .text("📋 Open orders", `oorders:${shop.id}`)
-    .text("📊 Reports", `rep:${shop.id}:today`);
+    .text(t("btn_open_orders"), `oorders:${shop.id}`)
+    .text(t("btn_reports"), `rep:${shop.id}:today`);
 }
 
-export function ownerProductsKb(shop: Shop, products: Product[]): InlineKeyboard {
+export function ownerProductsKb(t: T, shop: Shop, products: Product[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const p of products) {
-    kb.text(`${p.is_available ? "✅" : "⛔"} ${p.name} — ${money(p.price_cents)}`, `pview:${p.id}`).row();
+    const icon = !p.is_available ? "⛔" : p.stock === 0 ? "🚫" : "✅";
+    const stock = p.stock === null ? "" : ` · ${p.stock === 0 ? t("stock_sold_out") : t("stock_left", { n: p.stock })}`;
+    kb.text(`${icon} ${p.name} — ${money(p.price_cents, t.lang)}${stock}`, `pview:${p.id}`).row();
   }
-  return kb.text("➕ Add product", `oadd:${shop.id}`).text("⬅️ Back", `own:${shop.id}`);
+  return kb.text(t("btn_add_product"), `oadd:${shop.id}`).text(t("btn_back"), `own:${shop.id}`);
 }
 
-export function productKb(p: Product): InlineKeyboard {
+export function productKb(t: T, p: Product): InlineKeyboard {
   return new InlineKeyboard()
-    .text("✏️ Rename", `pren:${p.id}`)
-    .text("💰 Change price", `pprice:${p.id}`)
+    .text(t("btn_rename"), `pren:${p.id}`)
+    .text(t("btn_change_price"), `pprice:${p.id}`)
     .row()
-    .text(p.is_available ? "⛔ Mark unavailable" : "✅ Mark available", `ptog:${p.id}`)
+    .text(t("btn_set_stock"), `pstock:${p.id}`)
     .row()
-    .text("⬅️ Products", `oprods:${p.shop_id}`);
+    .text(p.is_available ? t("btn_mark_unavailable") : t("btn_mark_available"), `ptog:${p.id}`)
+    .row()
+    .text(t("btn_back_products"), `oprods:${p.shop_id}`);
 }
 
-export function ownerOrdersKb(shop: Shop, orders: Order[]): InlineKeyboard {
+export function ownerOrdersKb(t: T, shop: Shop, orders: Order[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const o of orders) {
     const icon = o.status === "pending" ? "⏳" : o.status === "on_the_way" ? "🚚" : "✅";
-    kb.text(`${icon} #${o.id} · ${money(o.total_cents)}`, `oview:${o.id}`).row();
+    kb.text(`${icon} #${o.id} · ${money(o.total_cents, t.lang)}`, `oview:${o.id}`).row();
   }
-  return kb.text("⬅️ Back", `own:${shop.id}`);
+  return kb.text(t("btn_back"), `own:${shop.id}`);
 }
 
 /** Buttons under an order card (FR8, FR9). */
-export function orderActionsKb(order: Order): InlineKeyboard | undefined {
+export function orderActionsKb(t: T, order: Order): InlineKeyboard | undefined {
   if (order.status === "pending") {
-    return new InlineKeyboard().text("✅ Accept", `oacc:${order.id}`).text("❌ Reject", `orej:${order.id}`);
+    return new InlineKeyboard().text(t("btn_accept"), `oacc:${order.id}`).text(t("btn_reject"), `orej:${order.id}`);
   }
   if (order.status === "accepted") {
-    return new InlineKeyboard().text("🚚 Out for delivery", `oway:${order.id}`).text("🏁 Delivered", `odone:${order.id}`);
+    return new InlineKeyboard()
+      .text(t("btn_out_for_delivery"), `oway:${order.id}`)
+      .text(t("btn_delivered"), `odone:${order.id}`);
   }
-  if (order.status === "on_the_way") return new InlineKeyboard().text("🏁 Delivered", `odone:${order.id}`);
+  if (order.status === "on_the_way") return new InlineKeyboard().text(t("btn_delivered"), `odone:${order.id}`);
   return undefined;
 }
 
-export function skipNoteKb(): InlineKeyboard {
-  return new InlineKeyboard().text("Skip", "skipnote");
+export function skipNoteKb(t: T): InlineKeyboard {
+  return new InlineKeyboard().text(t("btn_skip"), "skipnote");
 }
 
-export function reportKb(shopId: number, current: Period): InlineKeyboard {
+export function reportKb(t: T, shopId: number, current: Period): InlineKeyboard {
   const kb = new InlineKeyboard();
   PERIODS.forEach((p, i) => {
-    kb.text(p === current ? `• ${PERIOD_LABEL[p]} •` : PERIOD_LABEL[p], `rep:${shopId}:${p}`);
+    const label = periodLabel(t, p);
+    kb.text(p === current ? `• ${label} •` : label, `rep:${shopId}:${p}`);
     if (i % 2 === 1) kb.row();
   });
-  return kb.text("⬇️ CSV", `repcsv:${shopId}:${current}`).text("⬅️ Back", `own:${shopId}`);
+  return kb.text(t("btn_csv"), `repcsv:${shopId}:${current}`).text(t("btn_back"), `own:${shopId}`);
 }
 
 // ---------- operator ----------
-export function operatorShopsKb(shops: Shop[]): InlineKeyboard {
+export function refundsKb(t: T, orderIds: number[]): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  for (const id of orderIds) kb.text(t("btn_mark_refunded", { id }), `refunded:${id}`).row();
+  return kb;
+}
+
+export function operatorShopsKb(t: T, shops: Shop[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const s of shops) {
-    kb.text(`${s.is_open ? "🟢" : "🔴"} #${s.id} ${s.name} — tap to ${s.is_open ? "close" : "open"}`, `stog:${s.id}`).row();
+    const action = s.is_open ? t("op_tap_close") : t("op_tap_open");
+    kb.text(`${s.is_open ? "🟢" : "🔴"} #${s.id} ${s.name} — ${action}`, `stog:${s.id}`).row();
   }
   return kb;
 }

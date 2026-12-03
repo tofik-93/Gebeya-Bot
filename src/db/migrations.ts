@@ -48,6 +48,71 @@ export const MIGRATIONS: string[] = [
   INSERT INTO order_events (order_id, status, at)
     SELECT id, status, updated_at FROM orders WHERE status <> 'pending';
   `,
+
+  // 3 — stock counts. NULL stock = not tracked (v1 behaviour).
+  // order_items.stock_taken records whether the order took stock, so only that is given back.
+  `
+  ALTER TABLE products ADD COLUMN stock INTEGER CHECK (stock IS NULL OR stock >= 0);
+  ALTER TABLE order_items ADD COLUMN stock_taken INTEGER NOT NULL DEFAULT 0 CHECK (stock_taken IN (0, 1));
+  `,
+
+  // 4 — languages: each user's chosen language
+  `
+  CREATE TABLE users (
+    tg_id       INTEGER PRIMARY KEY,
+    lang        TEXT NOT NULL CHECK (lang IN ('en', 'am')),
+    first_seen  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
+
+  // 5 — online payment (Chapa): awaiting_payment status, payment method/status on orders, payments table
+  `
+  CREATE TABLE orders_new (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    shop_id         INTEGER NOT NULL REFERENCES shops(id),
+    customer_tg_id  INTEGER NOT NULL,
+    customer_name   TEXT    NOT NULL,
+    phone           TEXT    NOT NULL,
+    lat             REAL,
+    lng             REAL,
+    address_text    TEXT,
+    total_cents     INTEGER NOT NULL CHECK (total_cents > 0),
+    status          TEXT    NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('awaiting_payment', 'pending', 'accepted', 'on_the_way', 'rejected', 'done', 'cancelled')),
+    payment_method  TEXT    NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'chapa', 'credit')),
+    payment_status  TEXT    NOT NULL DEFAULT 'unpaid'
+                    CHECK (payment_status IN ('unpaid', 'pending', 'paid', 'failed', 'refund_due', 'refunded')),
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    CHECK ((lat IS NOT NULL AND lng IS NOT NULL) OR address_text IS NOT NULL)
+  );
+  INSERT INTO orders_new (id, shop_id, customer_tg_id, customer_name, phone, lat, lng, address_text, total_cents,
+                          status, created_at, updated_at)
+    SELECT id, shop_id, customer_tg_id, customer_name, phone, lat, lng, address_text, total_cents,
+           status, created_at, updated_at FROM orders;
+  DROP TABLE orders;
+  ALTER TABLE orders_new RENAME TO orders;
+  CREATE INDEX idx_orders_shop_status ON orders(shop_id, status);
+  CREATE INDEX idx_orders_shop_created ON orders(shop_id, created_at);
+  CREATE INDEX idx_orders_customer ON orders(customer_tg_id, id);
+  CREATE INDEX idx_orders_payment_status ON orders(payment_status);
+
+  CREATE TABLE payments (
+    tx_ref           TEXT    PRIMARY KEY,
+    order_id         INTEGER NOT NULL REFERENCES orders(id),
+    amount_cents     INTEGER NOT NULL CHECK (amount_cents > 0),
+    currency         TEXT    NOT NULL DEFAULT 'ETB',
+    status           TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'success', 'failed')),
+    checkout_url     TEXT,
+    chapa_reference  TEXT,
+    verify_json      TEXT,
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX idx_payments_order ON payments(order_id, created_at);
+  CREATE INDEX idx_payments_status ON payments(status, created_at);
+  `,
 ];
 
 export function migrate(db: DB): void {

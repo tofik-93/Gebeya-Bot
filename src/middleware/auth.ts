@@ -4,7 +4,7 @@ import { UserError } from "../errors.js";
 import type { Order, Product, Shop } from "../db/repo.js";
 import type { BotContext } from "../session.js";
 
-const NOT_ALLOWED = "You are not allowed to do that.";
+const NOT_ALLOWED = "not_allowed";
 
 function userId(ctx: BotContext): number {
   const id = ctx.from?.id;

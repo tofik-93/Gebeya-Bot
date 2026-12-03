@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { openDb, type DB } from "../src/db/db.js";
 import { createRepo, type Repo } from "../src/db/repo.js";
-import { addisTime } from "../src/format.js";
+import { addisIso, addisTime } from "../src/format.js";
+import { translator } from "../src/i18n/index.js";
 import { buildShopReport, ordersCsv, periodRange, shopReportText } from "../src/reports.js";
 
 const OWNER = 2002;
@@ -39,7 +40,7 @@ describe("periods (Addis Ababa time)", () => {
 
   it("formats times in Addis Ababa", () => {
     expect(addisTime("2026-12-03 22:30:00")).toBe("4 Dec, 01:30");
-    expect(addisTime("2026-12-03 22:30:00", true)).toBe("2026-12-04 01:30");
+    expect(addisIso("2026-12-03 22:30:00")).toBe("2026-12-04 01:30");
   });
 });
 
@@ -66,7 +67,7 @@ describe("shop report", () => {
     expect(week.daily.find((d) => d.day === "2026-12-03")!.cents).toBe(25000);
     expect(week.daily.find((d) => d.day === "2026-12-04")!.cents).toBe(13000);
 
-    const text = shopReportText(shop, "7d", week);
+    const text = shopReportText(translator("en"), shop, "7d", week);
     expect(text).toContain("380.00 ETB");
   });
 

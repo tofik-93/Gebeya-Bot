@@ -1,15 +1,19 @@
-import { type Api, InlineKeyboard } from "grammy";
-import type { Order, Repo, Shop } from "./db/repo.js";
+// Messages to someone other than the person pressing the button. Each is written in the recipient's language.
+import type { Api } from "grammy";
+import type { Order, Product, Repo, Shop } from "./db/repo.js";
 import { esc, money, orderCardText } from "./format.js";
-import { orderActionsKb } from "./keyboards.js";
+import { type Key, translator } from "./i18n/index.js";
+import { orderActionsKb, payRetryKb, trackKb } from "./keyboards.js";
 
 /** FR7: send a new order to the shop owner with items, total, phone and location. */
 export async function sendOrderToOwner(api: Api, repo: Repo, shop: Shop, order: Order): Promise<boolean> {
+  const t = translator(repo.langOf(shop.owner_tg_id));
   const items = repo.getOrderItems(order.id);
   try {
-    await api.sendMessage(shop.owner_tg_id, `🔔 <b>New order!</b>\n\n${orderCardText(shop, order, items)}`, {
+    const title = t(order.payment_status === "paid" ? "new_order_paid" : "new_order");
+    await api.sendMessage(shop.owner_tg_id, `${title}\n\n${orderCardText(t, shop, order, items)}`, {
       parse_mode: "HTML",
-      reply_markup: orderActionsKb(order),
+      reply_markup: orderActionsKb(t, order),
       link_preview_options: { is_disabled: true },
     });
     if (order.lat != null && order.lng != null) {
@@ -22,52 +26,147 @@ export async function sendOrderToOwner(api: Api, repo: Repo, shop: Shop, order: 
   }
 }
 
-const CUSTOMER_MESSAGES: Partial<Record<Order["status"], string>> = {
-  accepted: "✅ Good news! <b>{shop}</b> accepted your order #{id} ({total}). It is being prepared.",
-  on_the_way: "🚚 Your order #{id} from <b>{shop}</b> is on the way!",
-  rejected: "❌ Sorry, <b>{shop}</b> could not accept your order #{id}. Please try again later or contact the shop.",
-  done: "🏁 Your order #{id} from <b>{shop}</b> was delivered. Thank you for shopping with us!",
+const CUSTOMER_MESSAGES: Partial<Record<Order["status"], Key>> = {
+  accepted: "notify_accepted",
+  on_the_way: "notify_on_the_way",
+  rejected: "notify_rejected",
+  done: "notify_done",
 };
 
-const TRACK_KB = (orderId: number) => new InlineKeyboard().text("📦 Track order", `corder:${orderId}`);
-
-/** FR6: tell the customer when their order is accepted, rejected or done. */
-export async function notifyCustomer(api: Api, shop: Shop, order: Order): Promise<void> {
-  const template = CUSTOMER_MESSAGES[order.status];
-  if (!template) return;
-  const text = template
-    .replace("{shop}", esc(shop.name))
-    .replace("{id}", String(order.id))
-    .replace("{total}", money(order.total_cents));
+/** FR6: tell the customer when their order is accepted, on the way, rejected or delivered. */
+export async function notifyCustomer(api: Api, repo: Repo, shop: Shop, order: Order): Promise<void> {
+  // A rejected order that was paid online: the customer is told the money will come back.
+  const key = order.status === "rejected" && order.payment_status === "refund_due" ? "notify_rejected_refund" : CUSTOMER_MESSAGES[order.status];
+  if (!key) return;
+  const t = translator(repo.langOf(order.customer_tg_id));
+  const text = t(key, { shop: esc(shop.name), id: order.id, total: money(order.total_cents, t.lang) });
   try {
-    await api.sendMessage(order.customer_tg_id, text, { parse_mode: "HTML", reply_markup: TRACK_KB(order.id) });
+    await api.sendMessage(order.customer_tg_id, text, { parse_mode: "HTML", reply_markup: trackKb(t, order.id) });
   } catch (err) {
     console.error(`Could not notify customer about order #${order.id}:`, err);
   }
 }
 
 /** Passes the owner's delivery note (for example "about 20 minutes") to the customer. */
-export async function sendNoteToCustomer(api: Api, shop: Shop, order: Order, note: string): Promise<void> {
+export async function sendNoteToCustomer(api: Api, repo: Repo, shop: Shop, order: Order, note: string): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
   try {
-    await api.sendMessage(
-      order.customer_tg_id,
-      `💬 <b>${esc(shop.name)}</b> about order #${order.id}:\n${esc(note)}`,
-      { parse_mode: "HTML", reply_markup: TRACK_KB(order.id) },
-    );
+    await api.sendMessage(order.customer_tg_id, t("note_from_shop", { shop: esc(shop.name), id: order.id, note: esc(note) }), {
+      parse_mode: "HTML",
+      reply_markup: trackKb(t, order.id),
+    });
   } catch (err) {
     console.error(`Could not send note for order #${order.id}:`, err);
   }
 }
 
-/** Tells the owner that the customer cancelled a pending order. */
-export async function notifyOwnerCancelled(api: Api, shop: Shop, order: Order): Promise<void> {
+/** Warns the owner that products are running low or sold out after an order. */
+export async function notifyLowStock(api: Api, repo: Repo, shop: Shop, products: Product[]): Promise<void> {
+  if (products.length === 0) return;
+  const t = translator(repo.langOf(shop.owner_tg_id));
+  const lines = products.map((p) =>
+    p.stock === 0 ? t("low_stock_sold_out", { name: esc(p.name) }) : t("low_stock_left", { name: esc(p.name), n: p.stock ?? 0 }),
+  );
   try {
     await api.sendMessage(
       shop.owner_tg_id,
-      `🚫 The customer cancelled order #${order.id} (${money(order.total_cents)}) at <b>${esc(shop.name)}</b>.`,
+      `${t("low_stock_title", { shop: esc(shop.name) })}\n\n${lines.join("\n")}\n\n${t("low_stock_hint")}`,
+      { parse_mode: "HTML" },
+    );
+  } catch (err) {
+    console.error(`Could not send low-stock alert for shop #${shop.id}:`, err);
+  }
+}
+
+/** Tells the owner that the customer cancelled a pending order. */
+export async function notifyOwnerCancelled(api: Api, repo: Repo, shop: Shop, order: Order): Promise<void> {
+  const t = translator(repo.langOf(shop.owner_tg_id));
+  try {
+    await api.sendMessage(
+      shop.owner_tg_id,
+      t("owner_cancelled", { id: order.id, total: money(order.total_cents, t.lang), shop: esc(shop.name) }),
       { parse_mode: "HTML" },
     );
   } catch (err) {
     console.error(`Could not tell the owner about cancelled order #${order.id}:`, err);
+  }
+}
+
+// ---------- online payment ----------
+
+/** Tells the customer their payment arrived and the order went to the shop. */
+export async function notifyPaymentReceived(api: Api, repo: Repo, shop: Shop, order: Order): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  try {
+    await api.sendMessage(
+      order.customer_tg_id,
+      t("pay_received", { id: order.id, total: money(order.total_cents, t.lang), shop: esc(shop.name) }),
+      { parse_mode: "HTML", reply_markup: trackKb(t, order.id) },
+    );
+  } catch (err) {
+    console.error(`Could not confirm payment of order #${order.id} to the customer:`, err);
+  }
+}
+
+export async function notifyPaymentFailed(api: Api, repo: Repo, order: Order): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  try {
+    await api.sendMessage(order.customer_tg_id, t("pay_failed", { id: order.id }), {
+      reply_markup: payRetryKb(t, order.id),
+    });
+  } catch (err) {
+    console.error(`Could not report failed payment of order #${order.id}:`, err);
+  }
+}
+
+export async function notifyPaymentExpired(api: Api, repo: Repo, order: Order, minutes: number): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  try {
+    await api.sendMessage(order.customer_tg_id, t("pay_expired", { id: order.id, min: minutes }));
+  } catch (err) {
+    console.error(`Could not report expired order #${order.id}:`, err);
+  }
+}
+
+export async function notifyPaymentLate(api: Api, repo: Repo, order: Order): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  try {
+    await api.sendMessage(order.customer_tg_id, t("pay_late_refund", { id: order.id }));
+  } catch (err) {
+    console.error(`Could not report late payment of order #${order.id}:`, err);
+  }
+}
+
+/** Asks every operator to refund an online payment in the Chapa dashboard. */
+export async function notifyOperatorsRefund(
+  api: Api,
+  repo: Repo,
+  operatorIds: Iterable<number>,
+  shop: Shop,
+  order: Order,
+  chapaRef: string,
+): Promise<void> {
+  for (const opId of operatorIds) {
+    const t = translator(repo.langOf(opId));
+    const text = t("refund_alert_op", {
+      id: order.id,
+      shop: esc(shop.name),
+      total: money(order.total_cents, t.lang),
+      ref: esc(chapaRef),
+      name: esc(order.customer_name),
+      phone: esc(order.phone),
+    });
+    await api.sendMessage(opId, text, { parse_mode: "HTML" }).catch((err) => {
+      console.error(`Could not send refund alert for order #${order.id} to operator ${opId}:`, err);
+    });
+  }
+}
+
+export async function notifyRefunded(api: Api, repo: Repo, order: Order): Promise<void> {
+  const t = translator(repo.langOf(order.customer_tg_id));
+  try {
+    await api.sendMessage(order.customer_tg_id, t("notify_refunded", { id: order.id, total: money(order.total_cents, t.lang) }));
+  } catch (err) {
+    console.error(`Could not tell the customer about the refund of order #${order.id}:`, err);
   }
 }

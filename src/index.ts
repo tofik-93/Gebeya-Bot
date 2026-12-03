@@ -6,7 +6,11 @@ import { UserError } from "./errors.js";
 import { customer } from "./handlers/customer.js";
 import { operator } from "./handlers/operator.js";
 import { owner } from "./handlers/owner.js";
+import { guessLang, type Lang, LANGS, translator } from "./i18n/index.js";
 import { isOperator } from "./middleware/auth.js";
+import { createChapa } from "./payments/chapa.js";
+import { createPaymentService, type PaymentService } from "./payments/service.js";
+import { startServer } from "./server.js";
 import { type BotContext, initialSession, resetFlow, type SessionData, SqliteSessionStorage } from "./session.js";
 
 if (!config.botToken) {
@@ -22,50 +26,45 @@ const bot = new Bot<BotContext>(config.botToken);
 // The bot only works in private chats.
 const pm = bot.chatType("private");
 
+// Online payment is switched on by CHAPA_SECRET_KEY; it is created once the bot's username is known.
+let pay: PaymentService | undefined;
+
+// Database access and the user's language: their saved choice, else a guess from their Telegram app.
 pm.use(async (ctx, next) => {
   ctx.repo = repo;
+  ctx.pay = pay;
+  ctx.t = translator(repo.getUserLang(ctx.from.id) ?? guessLang(ctx.from.language_code));
   await next();
 });
 pm.use(session({ initial: initialSession, storage: new SqliteSessionStorage<SessionData>(db) }));
 
-// Show UserError messages to the user instead of failing silently (FR16).
+// Show UserError messages to the user, in their language, instead of failing silently (FR16).
 pm.use(async (ctx, next) => {
   try {
     await next();
   } catch (err) {
     if (!(err instanceof UserError)) throw err;
+    const text = ctx.t(err.key, err.params);
     // If the button press was already answered, Telegram refuses a second answer: send a message instead.
     const shown =
       ctx.callbackQuery !== undefined &&
-      (await ctx.answerCallbackQuery({ text: err.message, show_alert: true }).then(
+      (await ctx.answerCallbackQuery({ text, show_alert: true }).then(
         () => true,
         () => false,
       ));
-    if (!shown) await ctx.reply(err.message);
+    if (!shown) await ctx.reply(text);
   }
 });
 
 pm.command("cancel", async (ctx) => {
   resetFlow(ctx.session);
-  await ctx.reply("Cancelled.", { reply_markup: { remove_keyboard: true } });
+  await ctx.reply(ctx.t("cancelled"), { reply_markup: { remove_keyboard: true } });
 });
 
 pm.command("help", async (ctx) => {
-  const lines = [
-    "<b>Customers</b>",
-    "/start — choose a shop",
-    "/menu — the shop's menu",
-    "/cart — your cart",
-    "/orders — track your orders",
-    "/cancel — stop what you are doing",
-    "",
-    "<b>Shop owners</b>",
-    "/myshop — manage products, orders and reports",
-  ];
-  if (isOperator(ctx)) {
-    lines.push("", "<b>Operators</b>", "/addshop Name | owner id — add a shop", "/shops — list shops, switch on/off", "/report [today|7d|month|lastmonth] — sales of all shops");
-  }
-  await ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+  const blocks = [ctx.t("help_customers"), ctx.t("help_owners")];
+  if (isOperator(ctx)) blocks.push(ctx.t("help_operators"));
+  await ctx.reply(blocks.join("\n\n"), { parse_mode: "HTML" });
 });
 
 pm.use(operator);
@@ -73,8 +72,8 @@ pm.use(owner);
 pm.use(customer);
 
 // Anything not handled above.
-pm.on("callback_query:data", (ctx) => ctx.answerCallbackQuery("This button is no longer active."));
-pm.on("message", (ctx) => ctx.reply("Use /start to see the shops, or /help for all commands."));
+pm.on("callback_query:data", (ctx) => ctx.answerCallbackQuery(ctx.t("unknown_button")));
+pm.on("message", (ctx) => ctx.reply(ctx.t("fallback")));
 
 bot.catch((err) => {
   const e = err.error;
@@ -92,17 +91,61 @@ try {
   process.exit(1);
 }
 
-await bot.api.setMyCommands([
-  { command: "start", description: "Choose a shop" },
-  { command: "menu", description: "Shop menu" },
-  { command: "cart", description: "Your cart" },
-  { command: "orders", description: "Track your orders" },
-  { command: "myshop", description: "Manage your shop (owners)" },
-  { command: "cancel", description: "Cancel the current step" },
-  { command: "help", description: "Help" },
-]);
+if (config.chapaSecretKey) {
+  pay = createPaymentService({
+    api: bot.api,
+    repo,
+    chapa: createChapa(config.chapaSecretKey),
+    botUsername: bot.botInfo.username ?? "",
+    publicUrl: config.publicUrl || undefined,
+    timeoutMin: config.paymentTimeoutMin,
+    operatorIds: config.operatorIds,
+  });
+  const mode = config.chapaSecretKey.includes("_TEST") ? "TEST mode" : "LIVE mode";
+  console.log(`Online payment with Chapa is on (${mode}).`);
+  if (!config.publicUrl) console.log("PUBLIC_URL is not set: payments are confirmed by checking Chapa every minute.");
+} else {
+  console.log("CHAPA_SECRET_KEY is not set: only cash on delivery is offered.");
+}
+
+// The command menu, in each language. Telegram picks the list matching the user's app language.
+function commandsFor(lang: Lang) {
+  const t = translator(lang);
+  return [
+    { command: "start", description: t("cmd_start") },
+    { command: "menu", description: t("cmd_menu") },
+    { command: "cart", description: t("cmd_cart") },
+    { command: "orders", description: t("cmd_orders") },
+    { command: "myshop", description: t("cmd_myshop") },
+    { command: "language", description: t("cmd_language") },
+    { command: "cancel", description: t("cmd_cancel") },
+    { command: "help", description: t("cmd_help") },
+  ];
+}
+await bot.api.setMyCommands(commandsFor("en"));
+for (const lang of LANGS) {
+  if (lang !== "en") await bot.api.setMyCommands(commandsFor(lang), { language_code: lang });
+}
+
+// Payment checks every minute, and the web server for Chapa's webhook/callback when there is a public URL.
+const stopJobs = pay?.startJobs();
+const server =
+  pay && config.publicUrl
+    ? startServer({
+        port: config.port,
+        webhookSecret: config.chapaWebhookSecret || undefined,
+        onTxRef: (txRef) => {
+          pay!.confirm(txRef).catch((err) => console.error(`Payment check ${txRef} failed:`, err));
+        },
+      })
+    : undefined;
+if (server && !config.chapaWebhookSecret) {
+  console.warn("CHAPA_WEBHOOK_SECRET is not set: webhook signatures are not checked (payments are still verified with Chapa).");
+}
 
 const stop = () => {
+  stopJobs?.();
+  server?.close();
   bot.stop();
   db.close();
 };

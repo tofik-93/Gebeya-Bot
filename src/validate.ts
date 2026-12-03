@@ -9,34 +9,34 @@ const nameSchema = z.string().trim().min(1).max(64);
 const idSchema = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const qtySchema = z.number().int().min(1).max(MAX_QTY);
 
-export function parseName(input: string, what = "Name"): string {
+export function parseName(input: string): string {
   const r = nameSchema.safeParse(input);
-  if (!r.success) throw new UserError(`${what} must be 1 to 64 characters.`);
+  if (!r.success) throw new UserError("err_name");
   return r.data.replace(/\s+/g, " ");
 }
 
 /** Parses a price in birr such as "150", "150.5" or "1,200.75" into cents. */
 export function parsePrice(input: string): number {
-  const clean = input.trim().replace(/,/g, "").replace(/\s*(etb|birr|br)$/i, "");
+  const clean = input.trim().replace(/,/g, "").replace(/\s*(etb|birr|br|ብር)$/i, "");
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(clean)) {
-    throw new UserError("Please send a price as a number, for example 150 or 150.50.");
+    throw new UserError("err_price_format");
   }
   const [whole, frac = ""] = clean.split(".");
   const cents = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
-  if (cents <= 0) throw new UserError("The price must be more than zero.");
-  if (cents > MAX_PRICE_CENTS) throw new UserError("That price is too high.");
+  if (cents <= 0) throw new UserError("err_price_zero");
+  if (cents > MAX_PRICE_CENTS) throw new UserError("err_price_high");
   return cents;
 }
 
 export function parseQty(input: number): number {
   const r = qtySchema.safeParse(input);
-  if (!r.success) throw new UserError(`Quantity must be a whole number from 1 to ${MAX_QTY}.`);
+  if (!r.success) throw new UserError("err_qty", { max: MAX_QTY });
   return r.data;
 }
 
 export function parseId(input: unknown): number {
   const r = idSchema.safeParse(input);
-  if (!r.success) throw new UserError("Invalid request.");
+  if (!r.success) throw new UserError("invalid_request");
   return r.data;
 }
 
@@ -44,7 +44,7 @@ export function parseId(input: unknown): number {
 export function parsePhone(input: string): string {
   const clean = input.trim().replace(/[\s\-()]/g, "");
   if (!/^\+?\d{9,15}$/.test(clean)) {
-    throw new UserError("Please send a valid phone number, for example +251911223344.");
+    throw new UserError("err_phone");
   }
   return clean;
 }
@@ -52,22 +52,34 @@ export function parsePhone(input: string): string {
 export function parseAddress(input: string): string {
   const clean = input.trim().replace(/\s+/g, " ");
   if (clean.length < 5 || clean.length > 200) {
-    throw new UserError("Please describe the delivery address in 5 to 200 characters.");
+    throw new UserError("err_address");
   }
   return clean;
 }
 
 export function parseLocation(lat: number, lng: number): { lat: number; lng: number } {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-    throw new UserError("That location is not valid.");
+    throw new UserError("err_location");
   }
   return { lat, lng };
+}
+
+export const MAX_STOCK = 100_000;
+
+/** A stock count: a whole number from 0, or "-" / "off" to stop tracking stock (returns null). */
+export function parseStock(input: string): number | null {
+  const clean = input.trim().toLowerCase();
+  if (clean === "-" || clean === "off" || clean === "none") return null;
+  if (!/^\d{1,6}$/.test(clean) || Number(clean) > MAX_STOCK) {
+    throw new UserError("err_stock", { max: MAX_STOCK });
+  }
+  return Number(clean);
 }
 
 /** A short message from the owner to the customer, such as an expected delivery time. */
 export function parseNote(input: string): string {
   const clean = input.trim().replace(/\s+/g, " ");
-  if (clean.length < 1 || clean.length > 200) throw new UserError("Please keep the note under 200 characters.");
+  if (clean.length < 1 || clean.length > 200) throw new UserError("err_note");
   return clean;
 }
 
@@ -75,10 +87,10 @@ export function parseNote(input: string): string {
 export function parseAddShop(input: string): { name: string; ownerId: number } {
   const parts = input.split("|");
   if (parts.length !== 2) {
-    throw new UserError("Usage: /addshop Shop name | owner Telegram id\nExample: /addshop Abebe Shop | 123456789");
+    throw new UserError("err_addshop_usage");
   }
-  const name = parseName(parts[0], "Shop name");
+  const name = parseName(parts[0]);
   const ownerRaw = parts[1].trim();
-  if (!/^\d{1,15}$/.test(ownerRaw)) throw new UserError("The owner id must be a numeric Telegram user id.");
+  if (!/^\d{1,15}$/.test(ownerRaw)) throw new UserError("err_owner_id");
   return { name, ownerId: parseId(ownerRaw) };
 }

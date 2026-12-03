@@ -1,17 +1,15 @@
 // Sales reports: periods in Addis Ababa time (UTC+3, no daylight saving), text and CSV output.
 import type { Repo, Shop } from "./db/repo.js";
 import type { DayTotal, Range, ShopTotal, StatusTotal, TopProduct } from "./db/reports.js";
-import { addisTime, esc, money } from "./format.js";
+import { addisIso, esc, money } from "./format.js";
+import { type Key, type Lang, LOCALE, type T } from "./i18n/index.js";
 
 export const PERIODS = ["today", "7d", "month", "lastmonth"] as const;
 export type Period = (typeof PERIODS)[number];
 
-export const PERIOD_LABEL: Record<Period, string> = {
-  today: "Today",
-  "7d": "Last 7 days",
-  month: "This month",
-  lastmonth: "Last month",
-};
+export function periodLabel(t: T, p: Period): string {
+  return t(`period_${p}` as Key);
+}
 
 const OFFSET_MS = 3 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -94,8 +92,8 @@ function bar(value: number, max: number, width = 10): string {
   return "▇".repeat(Math.max(1, Math.round((value / max) * width)));
 }
 
-function dayLabel(day: string): string {
-  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", {
+function dayLabel(day: string, lang: Lang): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString(LOCALE[lang], {
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -103,39 +101,44 @@ function dayLabel(day: string): string {
   });
 }
 
-export function shopReportText(shop: Shop, period: Period, r: ShopReport): string {
+export function shopReportText(t: T, shop: Shop, period: Period, r: ShopReport): string {
+  const m = (cents: number) => money(cents, t.lang);
   const lines = [
-    `📊 <b>${esc(shop.name)} — ${PERIOD_LABEL[period]}</b>`,
+    t("report_title", { shop: esc(shop.name), period: periodLabel(t, period) }),
     "",
-    `✅ Completed orders: <b>${r.doneCount}</b>`,
-    `💰 Revenue: <b>${money(r.revenueCents)}</b>`,
-    `🧮 Average order: ${r.doneCount ? money(Math.round(r.revenueCents / r.doneCount)) : "—"}`,
-    `⏳ Still open: ${r.openCount} (${money(r.openCents)})`,
-    `❌ Rejected: ${r.rejectedCount}   🚫 Cancelled: ${r.cancelledCount}`,
+    t("report_done", { n: r.doneCount }),
+    t("report_revenue", { total: m(r.revenueCents) }),
+    t("report_avg", { avg: r.doneCount ? m(Math.round(r.revenueCents / r.doneCount)) : "—" }),
+    t("report_open", { n: r.openCount, total: m(r.openCents) }),
+    t("report_rejected_cancelled", { rejected: r.rejectedCount, cancelled: r.cancelledCount }),
   ];
   if (r.top.length > 0) {
-    lines.push("", "<b>Top products</b>");
-    r.top.forEach((p, i) => lines.push(`${i + 1}. ${esc(p.name)} — ${p.qty} sold, ${money(p.cents)}`));
+    lines.push("", t("report_top"));
+    r.top.forEach((p, i) => lines.push(t("report_top_line", { i: i + 1, name: esc(p.name), qty: p.qty, total: m(p.cents) })));
   }
   if (r.daily.length > 0) {
     const max = Math.max(...r.daily.map((d) => d.cents));
-    lines.push("", "<b>Revenue per day</b>");
-    for (const d of r.daily) lines.push(`<code>${dayLabel(d.day).padEnd(11)}</code> ${bar(d.cents, max)} ${money(d.cents)}`);
+    lines.push("", t("report_daily"));
+    for (const d of r.daily) {
+      lines.push(`<code>${dayLabel(d.day, t.lang).padEnd(11)}</code> ${bar(d.cents, max)} ${m(d.cents)}`);
+    }
   }
-  lines.push("", "<i>Revenue counts completed orders, by the day they were placed.</i>");
+  lines.push("", t("report_footnote"));
   return lines.join("\n");
 }
 
-export function allShopsReportText(period: Period, rows: ShopTotal[]): string {
-  if (rows.length === 0) return "No shops yet.";
+export function allShopsReportText(t: T, period: Period, rows: ShopTotal[]): string {
+  if (rows.length === 0) return t("op_no_shops");
   const total = rows.reduce((n, r) => n + r.cents, 0);
   const count = rows.reduce((n, r) => n + r.done_count, 0);
   return [
-    `📊 <b>All shops — ${PERIOD_LABEL[period]}</b>`,
+    t("all_shops_title", { period: periodLabel(t, period) }),
     "",
-    ...rows.map((r) => `#${r.shop_id} ${esc(r.shop_name)}: ${r.done_count} orders, ${money(r.cents)}`),
+    ...rows.map((r) =>
+      t("all_shops_line", { id: r.shop_id, name: esc(r.shop_name), n: r.done_count, total: money(r.cents, t.lang) }),
+    ),
     "",
-    `<b>Total: ${count} orders, ${money(total)}</b>`,
+    t("all_shops_total", { n: count, total: money(total, t.lang) }),
   ].join("\n");
 }
 
@@ -150,7 +153,7 @@ export function ordersCsv(repo: Repo, shopId: number, period: Period, now = new 
   const rows = repo.reportCsvRows(shopId, periodRange(period, now)).map((r) =>
     [
       r.order_id,
-      addisTime(r.created_at, true),
+      addisIso(r.created_at),
       r.status,
       r.customer_name,
       r.phone,

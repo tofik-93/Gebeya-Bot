@@ -1,12 +1,14 @@
-// Operator features: FR12 shop setup, FR13 shop on/off.
+// Operator features: FR12 shop setup, FR13 shop on/off, and the all-shops sales report.
 import { Composer } from "grammy";
-import { esc } from "../format.js";
-import { operatorShopsKb } from "../keyboards.js";
+import { esc, money } from "../format.js";
+import { translator } from "../i18n/index.js";
+import { operatorShopsKb, refundsKb } from "../keyboards.js";
+import { notifyRefunded } from "../notify.js";
 import { assertOperator } from "../middleware/auth.js";
+import { allShopsReportText, isPeriod, periodRange, PERIODS } from "../reports.js";
 import type { BotContext } from "../session.js";
 import { matchId, render } from "../ui.js";
 import { parseAddShop } from "../validate.js";
-import { allShopsReportText, isPeriod, periodRange, PERIODS } from "../reports.js";
 
 export const operator = new Composer<BotContext>();
 
@@ -17,14 +19,20 @@ function shopLink(ctx: BotContext, shopId: number): string {
 async function showShops(ctx: BotContext): Promise<void> {
   const shops = ctx.repo.listShops();
   if (shops.length === 0) {
-    await render(ctx, "No shops yet. Add one with:\n/addshop Shop name | owner Telegram id");
+    await render(ctx, ctx.t("op_no_shops"));
     return;
   }
-  const lines = shops.map(
-    (s) =>
-      `${s.is_open ? "🟢" : "🔴"} <b>#${s.id} ${esc(s.name)}</b> — owner <code>${s.owner_tg_id}</code>\n${shopLink(ctx, s.id)}`,
+  const lines = shops.map((s) =>
+    ctx.t("op_shop_line", {
+      icon: s.is_open ? "🟢" : "🔴",
+      id: s.id,
+      name: esc(s.name),
+      owner: s.owner_tg_id,
+      link: shopLink(ctx, s.id),
+    }),
   );
-  await render(ctx, `🏪 <b>Shops</b>\n\n${lines.join("\n\n")}\n\nTap a shop to switch it on or off.`, operatorShopsKb(shops));
+  const text = `${ctx.t("op_shops_title")}\n\n${lines.join("\n\n")}\n\n${ctx.t("op_shops_hint")}`;
+  await render(ctx, text, operatorShopsKb(ctx.t, shops));
 }
 
 // FR12
@@ -33,20 +41,19 @@ operator.command("addshop", async (ctx) => {
   const { name, ownerId } = parseAddShop(ctx.match);
   const shop = ctx.repo.createShop(name, ownerId);
   const link = shopLink(ctx, shop.id);
-  await ctx.reply(
-    `✅ Shop <b>#${shop.id} ${esc(shop.name)}</b> created for owner <code>${ownerId}</code>.\n\nCustomer link:\n${link}`,
-    { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
-  );
+  await ctx.reply(ctx.t("op_shop_created", { id: shop.id, name: esc(shop.name), owner: ownerId, link }), {
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+  });
+  // The owner is welcomed in their own language (English until they choose one).
+  const ot = translator(ctx.repo.langOf(ownerId));
   try {
-    await ctx.api.sendMessage(
-      ownerId,
-      `🎉 You are now the owner of <b>${esc(shop.name)}</b>.\nUse /myshop to add products and manage orders.\n\nShare this link with your customers:\n${link}`,
-      { parse_mode: "HTML", link_preview_options: { is_disabled: true } },
-    );
+    await ctx.api.sendMessage(ownerId, ot("op_owner_welcome", { name: esc(shop.name), link }), {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
   } catch {
-    await ctx.reply(
-      "⚠️ I could not message the owner. Ask them to open this bot and press Start, otherwise they will not receive orders.",
-    );
+    await ctx.reply(ctx.t("op_owner_unreachable"));
   }
 });
 
@@ -60,11 +67,11 @@ operator.callbackQuery(/^stog:(\d+)$/, async (ctx) => {
   assertOperator(ctx);
   const shop = ctx.repo.getShop(matchId(ctx));
   if (!shop) {
-    await ctx.answerCallbackQuery("Shop not found");
+    await ctx.answerCallbackQuery(ctx.t("op_shop_not_found"));
     return;
   }
   ctx.repo.setShopOpen(shop.id, !shop.is_open);
-  await ctx.answerCallbackQuery(`${shop.name} is now ${shop.is_open ? "closed" : "open"}`);
+  await ctx.answerCallbackQuery(ctx.t(shop.is_open ? "op_shop_now_closed" : "op_shop_now_open", { name: shop.name }));
   await showShops(ctx);
 });
 
@@ -73,8 +80,45 @@ operator.command("report", async (ctx) => {
   assertOperator(ctx);
   const arg = ctx.match.trim() || "today";
   if (!isPeriod(arg)) {
-    await ctx.reply(`Usage: /report [${PERIODS.join("|")}]`);
+    await ctx.reply(ctx.t("op_report_usage", { periods: PERIODS.join("|") }));
     return;
   }
-  await ctx.reply(allShopsReportText(arg, ctx.repo.reportAllShops(periodRange(arg))), { parse_mode: "HTML" });
+  await ctx.reply(allShopsReportText(ctx.t, arg, ctx.repo.reportAllShops(periodRange(arg))), { parse_mode: "HTML" });
+});
+
+// ---------- refunds of online payments ----------
+async function showRefunds(ctx: BotContext): Promise<void> {
+  const due = ctx.repo.listRefundsDue();
+  if (due.length === 0) {
+    await render(ctx, ctx.t("op_refunds_none"));
+    return;
+  }
+  const lines = due.map((o) =>
+    ctx.t("op_refund_line", {
+      id: o.id,
+      shop: esc(o.shop_name),
+      total: money(o.total_cents, ctx.t.lang),
+      ref: esc(o.chapa_reference ?? "-"),
+      name: esc(o.customer_name),
+      phone: esc(o.phone),
+    }),
+  );
+  await render(ctx, `${ctx.t("op_refunds_title")}\n\n${lines.join("\n\n")}`, refundsKb(ctx.t, due.map((o) => o.id)));
+}
+
+operator.command("refunds", async (ctx) => {
+  assertOperator(ctx);
+  await showRefunds(ctx);
+});
+
+operator.callbackQuery(/^refunded:(\d+)$/, async (ctx) => {
+  assertOperator(ctx);
+  const order = ctx.repo.markRefunded(matchId(ctx));
+  if (order) {
+    await ctx.answerCallbackQuery(ctx.t("op_marked_refunded", { id: order.id }));
+    await notifyRefunded(ctx.api, ctx.repo, order);
+  } else {
+    await ctx.answerCallbackQuery();
+  }
+  await showRefunds(ctx);
 });
