@@ -1,0 +1,4 @@
+# HTTPS for the bot's payment web server. DOMAIN comes from .env (e.g. pay.example.com).
+{$DOMAIN} {
+	reverse_proxy bot:3000
+}

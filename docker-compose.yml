@@ -1,0 +1,34 @@
+# Run:            docker compose up -d --build
+# With HTTPS:     docker compose --profile https up -d --build   (needs DOMAIN in .env, see DEPLOY.md)
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    init: true # passes stop signals to the bot so it shuts down cleanly
+    env_file: .env
+    volumes:
+      - gebeya-data:/app/data # database + nightly backups; survives rebuilds and updates
+    ports:
+      - "127.0.0.1:3000:3000" # payment web server, reachable only from this machine (Caddy forwards to it)
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Optional HTTPS front for Chapa's webhook. Gets a free certificate from Let's Encrypt automatically.
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [bot]
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  gebeya-data:
+  caddy-data:

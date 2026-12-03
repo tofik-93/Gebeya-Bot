@@ -15,6 +15,13 @@ function positiveInt(raw: string | undefined, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+/** A whole number from min to max, or the fallback when the setting is missing or invalid. */
+function wholeNumber(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
 export const config = {
   botToken: process.env.BOT_TOKEN ?? "",
   operatorIds: parseIds(process.env.OPERATOR_IDS),
@@ -28,4 +35,9 @@ export const config = {
   publicUrl: (process.env.PUBLIC_URL ?? "").trim().replace(/\/+$/, ""),
   port: positiveInt(process.env.PORT, 3000),
   paymentTimeoutMin: positiveInt(process.env.PAYMENT_TIMEOUT_MIN, 30),
+
+  // Nightly database backups. BACKUP_KEEP=0 turns them off.
+  backupDir: process.env.BACKUP_DIR?.trim() ?? "",
+  backupKeep: wholeNumber(process.env.BACKUP_KEEP, 14, 0, 365),
+  backupHour: wholeNumber(process.env.BACKUP_HOUR, 3, 0, 23),
 };

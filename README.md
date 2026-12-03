@@ -40,6 +40,10 @@ How it works: an online order waits as **💳 Waiting for payment** and reaches 
 
 Before going live: switch to the live key, run the bot on a server with a fixed HTTPS address, and keep `CHAPA_WEBHOOK_SECRET` set.
 
+## Running it on a server
+
+To keep the bot running all the time, see [DEPLOY.md](DEPLOY.md): Docker on a small VPS, automatic restarts, nightly database backups (`BACKUP_HOUR`, `BACKUP_KEEP`), and optional HTTPS for Chapa webhooks.
+
 ## Using the bot
 
 | Who | How |

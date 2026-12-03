@@ -11,6 +11,7 @@ import { isOperator } from "./middleware/auth.js";
 import { createChapa } from "./payments/chapa.js";
 import { createPaymentService, type PaymentService } from "./payments/service.js";
 import { startServer } from "./server.js";
+import { defaultBackupDir, scheduleBackups } from "./backup.js";
 import { type BotContext, initialSession, resetFlow, type SessionData, SqliteSessionStorage } from "./session.js";
 
 if (!config.botToken) {
@@ -144,7 +145,19 @@ if (server && !config.chapaWebhookSecret) {
   console.warn("CHAPA_WEBHOOK_SECRET is not set: webhook signatures are not checked (payments are still verified with Chapa).");
 }
 
+// Nightly database backup.
+const stopBackups =
+  config.backupKeep > 0
+    ? scheduleBackups(db, {
+        dir: config.backupDir || defaultBackupDir(config.dbPath),
+        keep: config.backupKeep,
+        hour: config.backupHour,
+      })
+    : undefined;
+if (stopBackups) console.log(`Daily database backup at ${config.backupHour}:00 (Addis Ababa), keeping ${config.backupKeep}.`);
+
 const stop = () => {
+  stopBackups?.();
   stopJobs?.();
   server?.close();
   bot.stop();
