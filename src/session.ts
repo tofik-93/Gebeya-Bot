@@ -1,0 +1,75 @@
+import type { Context, SessionFlavor, StorageAdapter } from "grammy";
+import type { DB } from "./db/db.js";
+import type { Repo } from "./db/repo.js";
+
+export type Step =
+  // customer checkout (FR4, FR5)
+  | "checkout_phone"
+  | "checkout_location"
+  | "checkout_confirm"
+  // shop owner product management (FR10)
+  | "add_name"
+  | "add_price"
+  | "edit_name"
+  | "edit_price";
+
+export interface CheckoutDraft {
+  phone?: string;
+  lat?: number;
+  lng?: number;
+  addressText?: string;
+}
+
+export interface ProductDraft {
+  shopId: number;
+  productId?: number;
+  name?: string;
+}
+
+export interface SessionData {
+  /** The shop the customer is currently browsing. */
+  shopId?: number;
+  step?: Step;
+  checkout?: CheckoutDraft;
+  draft?: ProductDraft;
+}
+
+export type BotContext = Context & SessionFlavor<SessionData> & { repo: Repo };
+
+export function initialSession(): SessionData {
+  return {};
+}
+
+export function resetFlow(session: SessionData): void {
+  session.step = undefined;
+  session.checkout = undefined;
+  session.draft = undefined;
+}
+
+/** Keeps grammY sessions in the same SQLite database so they survive restarts. */
+export class SqliteSessionStorage<T> implements StorageAdapter<T> {
+  private readonly readStmt;
+  private readonly writeStmt;
+  private readonly deleteStmt;
+
+  constructor(db: DB) {
+    this.readStmt = db.prepare("SELECT value FROM sessions WHERE key = ?");
+    this.writeStmt = db.prepare(
+      "INSERT INTO sessions (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    );
+    this.deleteStmt = db.prepare("DELETE FROM sessions WHERE key = ?");
+  }
+
+  read(key: string): T | undefined {
+    const row = this.readStmt.get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : undefined;
+  }
+
+  write(key: string, value: T): void {
+    this.writeStmt.run(key, JSON.stringify(value));
+  }
+
+  delete(key: string): void {
+    this.deleteStmt.run(key);
+  }
+}
