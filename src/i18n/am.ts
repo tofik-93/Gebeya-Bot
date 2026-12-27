@@ -305,4 +305,36 @@ export const am: Messages = {
   my_credit_paused: " — ቆሟል",
   report_credit_sold: "🧾 በዱቤ የተሸጠ፦ {total}",
   report_credit_collected: "💵 የተሰበሰበ ዱቤ፦ {total}",
+
+  // ---------- product photos ----------
+  btn_set_photo: "🖼 ፎቶ ጨምር",
+  btn_change_photo: "🖼 ፎቶ ቀይር",
+  btn_show_photo: "👁 ፎቶውን እይ",
+  btn_remove_photo: "🗑 ፎቶ አስወግድ",
+  product_photo_yes: "ፎቶ፦ 🖼 አለ",
+  product_photo_no: "ፎቶ፦ የለም",
+  ask_photo: "🖼 የ<b>{name}</b> ፎቶ ይላኩ (እንደ ፎቶ እንጂ እንደ ፋይል አይደለም)። ለማቆም /cancel።",
+  err_photo_expected: "እባክዎ ፎቶ ይላኩ፣ ወይም /cancel።",
+  photo_saved: "✅ ፎቶው ተቀምጧል። ደንበኞች አሁን ሊያዩት ይችላሉ።",
+  toast_photo_removed: "ፎቶው ተወግዷል",
+  photo_none: "ይህ ምርት ፎቶ የለውም።",
+  photo_caption: "<b>{name}</b>\nዋጋ፦ {price}",
+  btn_add_to_cart: "➕ ወደ ጋሪ ጨምር",
+  btn_cart_short: "🛒 ጋሪ",
+
+  // ---------- delivery fee and minimum order ----------
+  btn_delivery: "🚚 የማድረሻ ክፍያ",
+  btn_change_fee: "🚚 የማድረሻ ክፍያ ቀይር",
+  btn_change_min: "🧺 ዝቅተኛ ትዕዛዝ ቀይር",
+  delivery_settings:
+    "{header}\n\n🚚 <b>የማድረሻ ክፍያ</b>፦ {fee}\n🧺 <b>ዝቅተኛ ትዕዛዝ</b>፦ {min}\n\nየማድረሻ ክፍያው በእያንዳንዱ ትዕዛዝ ላይ ይጨመራል። ከዝቅተኛው ትዕዛዝ በታች ደንበኞች ማዘዝ አይችሉም።",
+  delivery_free: "ነጻ",
+  min_none: "የለም",
+  ask_delivery_fee: "🚚 የማድረሻ ክፍያውን በብር ይላኩ፣ ለምሳሌ 50። ለነጻ ማድረሻ 0 ይላኩ። ለማቆም /cancel።",
+  ask_min_order: "🧺 ዝቅተኛውን ትዕዛዝ በብር ይላኩ፣ ለምሳሌ 200። ገደብ እንዳይኖር 0 ይላኩ። ለማቆም /cancel።",
+  delivery_saved: "✅ ተቀምጧል። ለአዳዲስ ትዕዛዞች ይሠራል።",
+  subtotal: "ዕቃዎች፦ {total}",
+  delivery_fee_line: "🚚 ማድረሻ፦ {fee}",
+  cart_min_order: "⚠️ ዝቅተኛው ትዕዛዝ {min} ነው። ለማዘዝ {more} ተጨማሪ ይጨምሩ።",
+  err_min_order: "በዚህ ሱቅ ዝቅተኛው ትዕዛዝ {min} ብር ነው። እባክዎ ወደ ጋሪዎ ተጨማሪ ይጨምሩ።",
 };

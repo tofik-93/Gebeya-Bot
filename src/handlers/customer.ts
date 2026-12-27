@@ -2,9 +2,9 @@
 // plus order tracking and the language choice. FR6 (order result) is sent from owner handlers via notify.ts.
 import { Composer } from "grammy";
 import type { Shop } from "../db/repo.js";
-import { cartTotal, overStock } from "../db/repo.js";
+import { checkoutTotals, overStock } from "../db/repo.js";
 import { UserError } from "../errors.js";
-import { cartText, customerName, customerOrderText, deliveryText, esc, itemsText, money } from "../format.js";
+import { cartText, customerName, customerOrderText, deliveryText, esc, itemsText, money, totalsText } from "../format.js";
 import { isLang, translator } from "../i18n/index.js";
 import {
   cartKb,
@@ -17,6 +17,7 @@ import {
   languageKb,
   locationKb,
   phoneKb,
+  photoKb,
   productsKb,
   shopListKb,
   shopMenuKb,
@@ -154,13 +155,30 @@ customer.callbackQuery("cart", async (ctx) => {
 });
 customer.callbackQuery("noop", (ctx) => ctx.answerCallbackQuery());
 
-customer.callbackQuery(/^add:(\d+)$/, async (ctx) => {
+// add: from the product list (the list is redrawn); padd: from under a product photo (just a toast).
+customer.callbackQuery(/^(add|padd):(\d+)$/, async (ctx) => {
   const shop = currentShop(ctx);
-  const product = ctx.repo.getProduct(matchId(ctx));
+  const product = ctx.repo.getProduct(Number(ctx.match[2]));
   if (!product || product.shop_id !== shop.id) throw new UserError("menu_outdated");
   const qty = ctx.repo.changeQty(ctx.from.id, product, +1);
   await ctx.answerCallbackQuery(ctx.t("added", { name: product.name, qty }));
-  await showProducts(ctx);
+  if (ctx.match[1] === "add") await showProducts(ctx);
+});
+
+// Product photo: sent as a new message with an "add to cart" button.
+customer.callbackQuery(/^pic:(\d+)$/, async (ctx) => {
+  const shop = currentShop(ctx);
+  const product = ctx.repo.getProduct(matchId(ctx));
+  if (!product || product.shop_id !== shop.id || !product.is_available || product.stock === 0) {
+    throw new UserError("menu_outdated");
+  }
+  if (!product.photo_file_id) throw new UserError("photo_none");
+  await ctx.answerCallbackQuery();
+  await ctx.replyWithPhoto(product.photo_file_id, {
+    caption: ctx.t("photo_caption", { name: esc(product.name), price: money(product.price_cents, ctx.t.lang) }),
+    parse_mode: "HTML",
+    reply_markup: photoKb(ctx.t, product.id),
+  });
 });
 
 customer.callbackQuery(/^(inc|dec):(\d+)$/, async (ctx) => {
@@ -186,6 +204,9 @@ customer.callbackQuery("checkout", async (ctx) => {
   if (lines.length === 0) throw new UserError("err_cart_empty");
   if (lines.some((l) => !l.is_available)) throw new UserError("checkout_remove_unavailable");
   if (lines.some(overStock)) throw new UserError("checkout_lower_qty");
+  if (checkoutTotals(shop, lines).short > 0) {
+    throw new UserError("err_min_order", { min: (shop.min_order_cents / 100).toFixed(2) });
+  }
   await ctx.answerCallbackQuery();
   ctx.session.step = "checkout_phone";
   ctx.session.checkout = {};
@@ -242,15 +263,16 @@ async function showSummary(ctx: BotContext): Promise<void> {
   await ctx.reply(t("summary_thanks"), { reply_markup: { remove_keyboard: true } });
   const items = lines.map((l) => ({ name: l.name, qty: l.qty, unit_price_cents: l.price_cents }));
   // "Pay later" is offered only when the customer's credit at this shop covers the whole order.
+  const totals = checkoutTotals(shop, lines);
   const creditLeft = ctx.repo.creditAvailable(shop.id, ctx.from!.id);
-  const creditOk = creditLeft !== undefined && creditLeft >= cartTotal(lines);
+  const creditOk = creditLeft !== undefined && creditLeft >= totals.total;
   const choices = !!ctx.pay || creditOk;
   const text = [
     t("summary_title", { shop: esc(shop.name) }),
     "",
     itemsText(t, items),
     "",
-    t("total", { total: money(cartTotal(lines), t.lang) }),
+    ...totalsText(t, totals),
     "",
     `📞 ${esc(c.phone ?? "")}`,
     deliveryText(t, c),

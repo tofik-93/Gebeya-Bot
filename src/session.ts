@@ -15,6 +15,10 @@ export type Step =
   | "edit_name"
   | "edit_price"
   | "edit_stock"
+  | "edit_photo"
+  // shop owner delivery settings
+  | "edit_fee"
+  | "edit_min"
   // shop owner delivery note (order tracking)
   | "eta_note"
   // shop owner credit (limit for a customer, repayment received)

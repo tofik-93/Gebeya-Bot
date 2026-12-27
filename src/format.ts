@@ -1,5 +1,5 @@
-import type { CartLine, Order, OrderEvent, OrderItem, OrderStatus, Shop } from "./db/repo.js";
-import { cartTotal, overStock } from "./db/repo.js";
+import type { CartLine, Order, OrderEvent, OrderItem, OrderStatus, Shop, Totals } from "./db/repo.js";
+import { checkoutTotals, overStock } from "./db/repo.js";
 import { type Key, type Lang, LOCALE, type T } from "./i18n/index.js";
 
 export function esc(text: string): string {
@@ -67,6 +67,19 @@ export function deliveryText(
   return parts.join("\n");
 }
 
+/** Items total, delivery fee and total. With no delivery fee, only the total. */
+export function totalsText(t: T, x: Pick<Totals, "subtotal" | "fee" | "total">): string[] {
+  const total = t("total", { total: money(x.total, t.lang) });
+  if (x.fee === 0) return [total];
+  return [t("subtotal", { total: money(x.subtotal, t.lang) }), t("delivery_fee_line", { fee: money(x.fee, t.lang) }), total];
+}
+
+/** The totals of a placed order. */
+export function orderTotalsText(t: T, order: Order): string[] {
+  const fee = order.delivery_fee_cents;
+  return totalsText(t, { subtotal: order.total_cents - fee, fee, total: order.total_cents });
+}
+
 export function cartText(t: T, shop: Shop, lines: CartLine[]): string {
   const title = t("cart_title", { shop: esc(shop.name) });
   if (lines.length === 0) return `${title}\n\n${t("err_cart_empty")}`;
@@ -75,7 +88,12 @@ export function cartText(t: T, shop: Shop, lines: CartLine[]): string {
     const line = `• ${l.qty} × ${esc(l.name)} — ${money(l.price_cents * l.qty, t.lang)}`;
     return overStock(l) ? `${line}\n   ${t("cart_line_over", { stock: l.stock ?? 0 })}` : line;
   });
-  return [title, "", ...rows, "", t("total", { total: money(cartTotal(lines), t.lang) })].join("\n");
+  const totals = checkoutTotals(shop, lines);
+  const out = [title, "", ...rows, "", ...totalsText(t, totals)];
+  if (totals.short > 0) {
+    out.push("", t("cart_min_order", { min: money(shop.min_order_cents, t.lang), more: money(totals.short, t.lang) }));
+  }
+  return out.join("\n");
 }
 
 /** Order details and timeline for the customer (order tracking). */
@@ -92,7 +110,7 @@ export function customerOrderText(t: T, shopName: string, order: Order, items: O
     "",
     itemsText(t, items),
     "",
-    t("total", { total: money(order.total_cents, t.lang) }),
+    ...orderTotalsText(t, order),
     paymentLabel(t, order),
     "",
     t("timeline"),
@@ -108,7 +126,7 @@ export function orderCardText(t: T, shop: Shop, order: Order, items: OrderItem[]
     "",
     itemsText(t, items),
     "",
-    t("total", { total: money(order.total_cents, t.lang) }),
+    ...orderTotalsText(t, order),
     paymentLabel(t, order),
     "",
     t("card_customer", { name: esc(order.customer_name) }),

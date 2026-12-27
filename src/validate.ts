@@ -15,17 +15,27 @@ export function parseName(input: string): string {
   return r.data.replace(/\s+/g, " ");
 }
 
-/** Parses a price in birr such as "150", "150.5" or "1,200.75" into cents. */
-export function parsePrice(input: string): number {
+function parseBirr(input: string): number {
   const clean = input.trim().replace(/,/g, "").replace(/\s*(etb|birr|br|ብር)$/i, "");
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(clean)) {
     throw new UserError("err_price_format");
   }
   const [whole, frac = ""] = clean.split(".");
   const cents = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
-  if (cents <= 0) throw new UserError("err_price_zero");
   if (cents > MAX_PRICE_CENTS) throw new UserError("err_price_high");
   return cents;
+}
+
+/** Parses a price in birr such as "150", "150.5" or "1,200.75" into cents. */
+export function parsePrice(input: string): number {
+  const cents = parseBirr(input);
+  if (cents <= 0) throw new UserError("err_price_zero");
+  return cents;
+}
+
+/** An amount in birr that may be 0, such as a delivery fee (0 = free) or a minimum order (0 = none). */
+export function parseAmount(input: string): number {
+  return parseBirr(input);
 }
 
 export function parseQty(input: number): number {

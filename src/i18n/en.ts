@@ -307,4 +307,36 @@ export const en = {
   my_credit_paused: " — paused",
   report_credit_sold: "🧾 Sold on credit: {total}",
   report_credit_collected: "💵 Credit collected: {total}",
+
+  // ---------- product photos ----------
+  btn_set_photo: "🖼 Add photo",
+  btn_change_photo: "🖼 Change photo",
+  btn_show_photo: "👁 See photo",
+  btn_remove_photo: "🗑 Remove photo",
+  product_photo_yes: "Photo: 🖼 yes",
+  product_photo_no: "Photo: none",
+  ask_photo: "🖼 Send a photo of <b>{name}</b> (as a photo, not as a file). /cancel to stop.",
+  err_photo_expected: "Please send a photo, or /cancel.",
+  photo_saved: "✅ Photo saved. Customers can now see it.",
+  toast_photo_removed: "Photo removed",
+  photo_none: "This product has no photo.",
+  photo_caption: "<b>{name}</b>\nPrice: {price}",
+  btn_add_to_cart: "➕ Add to cart",
+  btn_cart_short: "🛒 Cart",
+
+  // ---------- delivery fee and minimum order ----------
+  btn_delivery: "🚚 Delivery fee",
+  btn_change_fee: "🚚 Change delivery fee",
+  btn_change_min: "🧺 Change minimum order",
+  delivery_settings:
+    "{header}\n\n🚚 <b>Delivery fee</b>: {fee}\n🧺 <b>Minimum order</b>: {min}\n\nThe delivery fee is added to every order. Customers cannot check out below the minimum order.",
+  delivery_free: "free",
+  min_none: "none",
+  ask_delivery_fee: "🚚 Send the delivery fee in birr, for example 50. Send 0 for free delivery. /cancel to stop.",
+  ask_min_order: "🧺 Send the minimum order in birr, for example 200. Send 0 for no minimum. /cancel to stop.",
+  delivery_saved: "✅ Saved. It applies to new orders.",
+  subtotal: "Items: {total}",
+  delivery_fee_line: "🚚 Delivery: {fee}",
+  cart_min_order: "⚠️ The minimum order is {min}. Add {more} more to check out.",
+  err_min_order: "The minimum order at this shop is {min} birr. Please add more to your cart.",
 } as const;

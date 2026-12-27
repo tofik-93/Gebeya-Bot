@@ -145,6 +145,15 @@ export const MIGRATIONS: string[] = [
   CREATE INDEX idx_credit_entries_shop_created ON credit_entries(shop_id, created_at);
   CREATE UNIQUE INDEX idx_credit_entries_order_charge ON credit_entries(order_id) WHERE kind = 'charge';
   `,
+
+  // 7 — product photos, and a delivery fee and minimum order per shop.
+  // orders.delivery_fee_cents keeps the fee charged at the time; total_cents includes it.
+  `
+  ALTER TABLE products ADD COLUMN photo_file_id TEXT;
+  ALTER TABLE shops ADD COLUMN delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0);
+  ALTER TABLE shops ADD COLUMN min_order_cents INTEGER NOT NULL DEFAULT 0 CHECK (min_order_cents >= 0);
+  ALTER TABLE orders ADD COLUMN delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0);
+  `,
 ];
 
 export function migrate(db: DB): void {

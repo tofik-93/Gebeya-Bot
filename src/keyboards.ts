@@ -44,7 +44,9 @@ export function productsKb(t: T, products: Product[], cartCount: number): Inline
   const kb = new InlineKeyboard();
   for (const p of products) {
     const few = p.stock !== null && p.stock <= FEW_LEFT ? t("few_left", { n: p.stock }) : "";
-    kb.text(`➕ ${p.name} — ${money(p.price_cents, t.lang)}${few}`, `add:${p.id}`).row();
+    kb.text(`➕ ${p.name} — ${money(p.price_cents, t.lang)}${few}`, `add:${p.id}`);
+    if (p.photo_file_id) kb.text("🖼", `pic:${p.id}`);
+    kb.row();
   }
   return kb.text(t("btn_cart", { n: cartCount }), "cart").text(t("btn_menu"), "menu");
 }
@@ -60,6 +62,11 @@ export function cartKb(t: T, lines: CartLine[]): InlineKeyboard {
   }
   if (lines.length > 0) kb.text(t("btn_checkout"), "checkout").row();
   return kb.text(t("btn_products"), "products").text(t("btn_menu"), "menu");
+}
+
+/** Under a product photo sent to a customer. */
+export function photoKb(t: T, productId: number): InlineKeyboard {
+  return new InlineKeyboard().text(t("btn_add_to_cart"), `padd:${productId}`).text(t("btn_cart_short"), "cart");
 }
 
 export function phoneKb(t: T): Keyboard {
@@ -140,26 +147,40 @@ export function ownerMenuKb(t: T, shop: Shop): InlineKeyboard {
     .text(t("btn_open_orders"), `oorders:${shop.id}`)
     .text(t("btn_reports"), `rep:${shop.id}:today`)
     .row()
-    .text(t("btn_credit"), `credit:${shop.id}`);
+    .text(t("btn_credit"), `credit:${shop.id}`)
+    .text(t("btn_delivery"), `odeliv:${shop.id}`);
+}
+
+export function deliveryKb(t: T, shopId: number): InlineKeyboard {
+  return new InlineKeyboard()
+    .text(t("btn_change_fee"), `ofee:${shopId}`)
+    .row()
+    .text(t("btn_change_min"), `omin:${shopId}`)
+    .row()
+    .text(t("btn_back"), `own:${shopId}`);
 }
 
 export function ownerProductsKb(t: T, shop: Shop, products: Product[]): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const p of products) {
     const icon = !p.is_available ? "⛔" : p.stock === 0 ? "🚫" : "✅";
+    const photo = p.photo_file_id ? " 🖼" : "";
     const stock = p.stock === null ? "" : ` · ${p.stock === 0 ? t("stock_sold_out") : t("stock_left", { n: p.stock })}`;
-    kb.text(`${icon} ${p.name} — ${money(p.price_cents, t.lang)}${stock}`, `pview:${p.id}`).row();
+    kb.text(`${icon} ${p.name}${photo} — ${money(p.price_cents, t.lang)}${stock}`, `pview:${p.id}`).row();
   }
   return kb.text(t("btn_add_product"), `oadd:${shop.id}`).text(t("btn_back"), `own:${shop.id}`);
 }
 
 export function productKb(t: T, p: Product): InlineKeyboard {
-  return new InlineKeyboard()
+  const kb = new InlineKeyboard()
     .text(t("btn_rename"), `pren:${p.id}`)
     .text(t("btn_change_price"), `pprice:${p.id}`)
     .row()
     .text(t("btn_set_stock"), `pstock:${p.id}`)
-    .row()
+    .text(t(p.photo_file_id ? "btn_change_photo" : "btn_set_photo"), `pphoto:${p.id}`)
+    .row();
+  if (p.photo_file_id) kb.text(t("btn_show_photo"), `pshow:${p.id}`).text(t("btn_remove_photo"), `pnophoto:${p.id}`).row();
+  return kb
     .text(p.is_available ? t("btn_mark_unavailable") : t("btn_mark_available"), `ptog:${p.id}`)
     .row()
     .text(t("btn_back_products"), `oprods:${p.shop_id}`);

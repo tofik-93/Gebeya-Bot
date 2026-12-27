@@ -9,6 +9,10 @@ export interface Shop {
   name: string;
   owner_tg_id: number;
   is_open: 0 | 1;
+  /** Added to every order; 0 = free delivery. */
+  delivery_fee_cents: number;
+  /** Smallest items total a customer may order; 0 = no minimum. */
+  min_order_cents: number;
   created_at: string;
 }
 
@@ -20,6 +24,8 @@ export interface Product {
   is_available: 0 | 1;
   /** null = stock is not tracked for this product. */
   stock: number | null;
+  /** Telegram file id of the product photo, or null. */
+  photo_file_id: string | null;
   created_at: string;
 }
 
@@ -118,7 +124,9 @@ export interface Order {
   lat: number | null;
   lng: number | null;
   address_text: string | null;
+  /** Includes the delivery fee. */
   total_cents: number;
+  delivery_fee_cents: number;
   status: OrderStatus;
   payment_method: PaymentMethod;
   payment_status: PaymentStatus;
@@ -181,6 +189,23 @@ export function cartTotal(lines: CartLine[]): number {
   return lines.filter((l) => l.is_available).reduce((sum, l) => sum + l.price_cents * l.qty, 0);
 }
 
+export interface Totals {
+  /** The items. */
+  subtotal: number;
+  fee: number;
+  /** Items plus delivery: what the customer pays. */
+  total: number;
+  /** How much more the customer must add to reach the shop's minimum order (0 = enough). */
+  short: number;
+}
+
+/** What a cart costs at this shop, with the delivery fee and the minimum order. */
+export function checkoutTotals(shop: Pick<Shop, "delivery_fee_cents" | "min_order_cents">, lines: CartLine[]): Totals {
+  const subtotal = cartTotal(lines);
+  const fee = subtotal > 0 ? shop.delivery_fee_cents : 0;
+  return { subtotal, fee, total: subtotal + fee, short: Math.max(0, shop.min_order_cents - subtotal) };
+}
+
 export type Repo = ReturnType<typeof createRepo>;
 
 export function createRepo(db: DB) {
@@ -195,6 +220,8 @@ export function createRepo(db: DB) {
     listOpenShops: db.prepare("SELECT * FROM shops WHERE is_open = 1 ORDER BY name"),
     listShopsByOwner: db.prepare("SELECT * FROM shops WHERE owner_tg_id = ? ORDER BY id"),
     setShopOpen: db.prepare("UPDATE shops SET is_open = ? WHERE id = ?"),
+    setDeliveryFee: db.prepare("UPDATE shops SET delivery_fee_cents = ? WHERE id = ?"),
+    setMinOrder: db.prepare("UPDATE shops SET min_order_cents = ? WHERE id = ?"),
 
     insertProduct: db.prepare("INSERT INTO products (shop_id, name, price_cents) VALUES (?, ?, ?)"),
     getProduct: db.prepare("SELECT * FROM products WHERE id = ?"),
@@ -206,6 +233,7 @@ export function createRepo(db: DB) {
     setProductPrice: db.prepare("UPDATE products SET price_cents = ? WHERE id = ?"),
     setProductAvailable: db.prepare("UPDATE products SET is_available = ? WHERE id = ?"),
     setProductStock: db.prepare("UPDATE products SET stock = ? WHERE id = ?"),
+    setProductPhoto: db.prepare("UPDATE products SET photo_file_id = ? WHERE id = ?"),
     takeStock: db.prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock IS NOT NULL AND stock >= ?"),
     returnStock: db.prepare(`
       UPDATE products SET stock = stock + (
@@ -237,8 +265,8 @@ export function createRepo(db: DB) {
 
     insertOrder: db.prepare(`
       INSERT INTO orders (shop_id, customer_tg_id, customer_name, phone, lat, lng, address_text, total_cents,
-                          status, payment_method, payment_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+                          delivery_fee_cents, status, payment_method, payment_status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     setPaymentStatus: db.prepare("UPDATE orders SET payment_status = ?, updated_at = datetime('now') WHERE id = ?"),
     insertPayment: db.prepare("INSERT INTO payments (tx_ref, order_id, amount_cents) VALUES (?, ?, ?)"),
     setCheckoutUrl: db.prepare("UPDATE payments SET checkout_url = ? WHERE tx_ref = ?"),
@@ -337,6 +365,14 @@ export function createRepo(db: DB) {
     setShopOpen(id: number, open: boolean): void {
       q.setShopOpen.run(open ? 1 : 0, id);
     },
+    /** Delivery fee added to each new order (0 = free). Orders already placed keep their fee. */
+    setDeliveryFee(id: number, cents: number): void {
+      q.setDeliveryFee.run(cents, id);
+    },
+    /** Smallest items total for a new order (0 = no minimum). */
+    setMinOrder(id: number, cents: number): void {
+      q.setMinOrder.run(cents, id);
+    },
 
     // ---------- products (FR10, FR11) ----------
     addProduct(shopId: number, name: string, priceCents: number): Product {
@@ -361,6 +397,10 @@ export function createRepo(db: DB) {
     /** Sets the stock count, or null to stop tracking stock for the product. */
     setProductStock(id: number, stock: number | null): void {
       q.setProductStock.run(stock, id);
+    },
+    /** Sets the photo (a Telegram file id), or null to remove it. */
+    setProductPhoto(id: number, fileId: string | null): void {
+      q.setProductPhoto.run(fileId, id);
     },
     /** Tracked products in this order that are now low or sold out. */
     lowStockInOrder(orderId: number): Product[] {
@@ -433,7 +473,10 @@ export function createRepo(db: DB) {
       const hasLocation = o.lat !== undefined && o.lng !== undefined;
       if (!hasLocation && !o.addressText) throw new UserError("err_location_required");
 
-      const total = cartTotal(lines);
+      const shop = repo.getShop(o.shopId);
+      if (!shop) throw new UserError("shop_not_found");
+      const { total, fee, short: missing } = checkoutTotals(shop, lines);
+      if (missing > 0) throw new UserError("err_min_order", { min: (shop.min_order_cents / 100).toFixed(2) });
       const online = o.paymentMethod === "chapa";
       const onCredit = o.paymentMethod === "credit";
       if (onCredit) {
@@ -450,6 +493,7 @@ export function createRepo(db: DB) {
         hasLocation ? o.lng : null,
         o.addressText ?? null,
         total,
+        fee,
         online ? "awaiting_payment" : "pending",
         online ? "chapa" : onCredit ? "credit" : "cash",
         online ? "pending" : "unpaid",

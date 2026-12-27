@@ -49,8 +49,8 @@ To keep the bot running all the time, see [DEPLOY.md](DEPLOY.md): Docker on a sm
 | Who | How |
 |---|---|
 | Operator | `/addshop Shop name \| owner id` creates a shop and returns its customer link. `/shops` lists shops; tap one to switch it on or off. `/report [today\|7d\|month\|lastmonth]` shows sales of all shops. `/refunds` lists online payments to refund. |
-| Shop owner | Press Start in the bot once so it can message you. `/myshop` → add products, edit names and prices, mark products available or unavailable, set stock counts (**🔢 Set stock**; send `-` to stop counting), see open orders. New orders arrive as messages with **Accept** / **Reject**, then **🚚 Out for delivery** (with an optional note such as “about 20 minutes”) and **🏁 Delivered**. **💳 Credit** lets trusted customers pay later: pick a customer who has ordered before, set how much they may owe, record repayments, or pause their credit. **📊 Reports** shows completed orders, revenue, average order, top products and revenue per day, with a CSV export. |
-| Customer | Open the shop link → Products → tap to add → Cart (➖ ➕ 🗑) → Checkout → share phone → send location or type an address → Confirm. You get a message at every step. `/orders` (or **📦 My orders**) shows each order's timeline, and a pending order can be cancelled. Customers with credit at a shop also see **🧾 Pay later** at checkout, and `/credit` shows what they owe. |
+| Shop owner | Press Start in the bot once so it can message you. `/myshop` → add products, edit names and prices, mark products available or unavailable, set stock counts (**🔢 Set stock**; send `-` to stop counting), add a photo to a product (**🖼 Add photo**, then send the picture), see open orders. **🚚 Delivery fee** sets a fee added to every order and a minimum order (send `0` for free delivery or no minimum). New orders arrive as messages with **Accept** / **Reject**, then **🚚 Out for delivery** (with an optional note such as “about 20 minutes”) and **🏁 Delivered**. **💳 Credit** lets trusted customers pay later: pick a customer who has ordered before, set how much they may owe, record repayments, or pause their credit. **📊 Reports** shows completed orders, revenue, average order, top products and revenue per day, with a CSV export. |
+| Customer | Open the shop link → Products → tap to add (🖼 next to a product shows its photo) → Cart (➖ ➕ 🗑) → Checkout → share phone → send location or type an address → Confirm. The cart and summary show the items, the delivery fee and the total; below the shop's minimum order, checkout is refused. You get a message at every step. `/orders` (or **📦 My orders**) shows each order's timeline, and a pending order can be cancelled. Customers with credit at a shop also see **🧾 Pay later** at checkout, and `/credit` shows what they owe. |
 
 `/cancel` stops any step in progress, `/language` switches between English and አማርኛ, and `/help` lists the commands. New users choose their language on their first `/start`.
 
@@ -71,6 +71,8 @@ To keep the bot running all the time, see [DEPLOY.md](DEPLOY.md): Docker on a sm
 | FR20 Amharic (v2) | [src/i18n/](src/i18n/): `en.ts` (source of truth), `am.ts` |
 | FR21 Chapa payment (v2) | [src/payments/](src/payments/), web server in [src/server.ts](src/server.ts) |
 | FR22 Customer credit (v2) | ledger and limits in [src/db/repo.ts](src/db/repo.ts); owner screens in [src/handlers/owner.ts](src/handlers/owner.ts) |
+| FR23 Product photos | `products.photo_file_id`; owner **🖼 Add photo** in [src/handlers/owner.ts](src/handlers/owner.ts), customer 🖼 button in [src/handlers/customer.ts](src/handlers/customer.ts) |
+| FR24 Delivery fee and minimum order | `checkoutTotals` and the check in `placeOrder` in [src/db/repo.ts](src/db/repo.ts); owner **🚚 Delivery fee** screen |
 
 ## Notes
 

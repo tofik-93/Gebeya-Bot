@@ -8,6 +8,7 @@ import {
   creditAccountKb,
   creditCustomersKb,
   creditMenuKb,
+  deliveryKb,
   orderActionsKb,
   ownerMenuKb,
   ownerOrdersKb,
@@ -30,7 +31,7 @@ import {
 import { buildShopReport, ordersCsv, type Period, periodLabel, shopReportText } from "../reports.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
-import { parseName, parseNote, parsePrice, parseStock } from "../validate.js";
+import { parseAmount, parseName, parseNote, parsePrice, parseStock } from "../validate.js";
 
 export const owner = new Composer<BotContext>();
 
@@ -62,6 +63,7 @@ async function showProduct(ctx: BotContext, product: Product): Promise<void> {
     t("product_price", { price: money(product.price_cents, t.lang) }),
     t(product.is_available ? "product_available" : "product_unavailable"),
     t("product_stock", { stock: stockText(ctx, product) }),
+    t(product.photo_file_id ? "product_photo_yes" : "product_photo_no"),
   ].join("\n");
   await render(ctx, text, productKb(t, product));
 }
@@ -143,7 +145,46 @@ owner.callbackQuery(/^pstock:(\d+)$/, async (ctx) => {
   await ctx.reply(ctx.t("ask_stock", { name: esc(product.name), stock }), { parse_mode: "HTML" });
 });
 
-const PRODUCT_STEPS = new Set(["add_name", "add_price", "edit_name", "edit_price", "edit_stock"]);
+// ---------- product photos ----------
+owner.callbackQuery(/^pphoto:(\d+)$/, async (ctx) => {
+  const { product } = assertProductOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = "edit_photo";
+  ctx.session.draft = { shopId: product.shop_id, productId: product.id };
+  await ctx.reply(ctx.t("ask_photo", { name: esc(product.name) }), { parse_mode: "HTML" });
+});
+
+owner.callbackQuery(/^pshow:(\d+)$/, async (ctx) => {
+  const { product } = assertProductOwner(ctx, matchId(ctx));
+  if (!product.photo_file_id) throw new UserError("photo_none");
+  await ctx.answerCallbackQuery();
+  await ctx.replyWithPhoto(product.photo_file_id, {
+    caption: ctx.t("photo_caption", { name: esc(product.name), price: money(product.price_cents, ctx.t.lang) }),
+    parse_mode: "HTML",
+  });
+});
+
+owner.callbackQuery(/^pnophoto:(\d+)$/, async (ctx) => {
+  const { product } = assertProductOwner(ctx, matchId(ctx));
+  ctx.repo.setProductPhoto(product.id, null);
+  await ctx.answerCallbackQuery(ctx.t("toast_photo_removed"));
+  await showProduct(ctx, ctx.repo.getProduct(product.id)!);
+});
+
+owner.on("message:photo", async (ctx, next) => {
+  const { step, draft } = ctx.session;
+  if (step !== "edit_photo" || !draft?.productId) return next();
+  const { product } = assertProductOwner(ctx, draft.productId); // checked again (FR15)
+  // Telegram sends several sizes, smallest first: keep the largest.
+  const photo = ctx.message.photo.at(-1)!;
+  ctx.repo.setProductPhoto(product.id, photo.file_id);
+  resetFlow(ctx.session);
+  await ctx.reply(ctx.t("photo_saved"));
+  await showProduct(ctx, ctx.repo.getProduct(product.id)!);
+});
+
+const PRODUCT_STEPS = new Set(["add_name", "add_price", "edit_name", "edit_price", "edit_stock", "edit_photo"]);
 
 owner.on("message:text", async (ctx, next) => {
   const { step, draft } = ctx.session;
@@ -152,6 +193,7 @@ owner.on("message:text", async (ctx, next) => {
   // Ownership is checked again at every step (FR15).
   const shop = assertShopOwner(ctx, draft.shopId);
 
+  if (step === "edit_photo") throw new UserError("err_photo_expected");
   if (step === "add_name") {
     draft.name = parseName(text);
     ctx.session.step = "add_price";
@@ -172,6 +214,46 @@ owner.on("message:text", async (ctx, next) => {
   resetFlow(ctx.session);
   await ctx.reply(ctx.t("product_updated"));
   await showProduct(ctx, ctx.repo.getProduct(product.id)!);
+});
+
+// ---------- delivery fee and minimum order ----------
+async function showDelivery(ctx: BotContext, shop: Shop): Promise<void> {
+  const { t } = ctx;
+  const text = t("delivery_settings", {
+    header: shopHeader(ctx, shop),
+    fee: shop.delivery_fee_cents > 0 ? money(shop.delivery_fee_cents, t.lang) : t("delivery_free"),
+    min: shop.min_order_cents > 0 ? money(shop.min_order_cents, t.lang) : t("min_none"),
+  });
+  await render(ctx, text, deliveryKb(t, shop.id));
+}
+
+owner.callbackQuery(/^odeliv:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  await showDelivery(ctx, shop);
+});
+
+owner.callbackQuery(/^(ofee|omin):(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, Number(ctx.match[2]));
+  const fee = ctx.match[1] === "ofee";
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = fee ? "edit_fee" : "edit_min";
+  ctx.session.draft = { shopId: shop.id };
+  await ctx.reply(ctx.t(fee ? "ask_delivery_fee" : "ask_min_order"));
+});
+
+owner.on("message:text", async (ctx, next) => {
+  const { step, draft } = ctx.session;
+  if (!draft || (step !== "edit_fee" && step !== "edit_min")) return next();
+  const shop = assertShopOwner(ctx, draft.shopId); // checked again (FR15)
+  const cents = parseAmount(ctx.message.text);
+  if (step === "edit_fee") ctx.repo.setDeliveryFee(shop.id, cents);
+  else ctx.repo.setMinOrder(shop.id, cents);
+  resetFlow(ctx.session);
+  await ctx.reply(ctx.t("delivery_saved"));
+  await showDelivery(ctx, ctx.repo.getShop(shop.id)!);
 });
 
 // ---------- orders ----------
