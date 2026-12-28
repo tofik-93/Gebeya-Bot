@@ -66,7 +66,7 @@ export const en = {
   shop_not_found: "This shop does not exist.",
   welcome_no_shops: "👋 Welcome! There are no open shops right now. Please come back later.",
   welcome_choose: "👋 Welcome! Choose a shop:",
-  shop_menu: "🏪 <b>{shop}</b>\n\nWhat would you like to do?",
+  shop_menu: "🏪 <b>{shop}</b>{hours}\n\nWhat would you like to do?",
   products_none: "🛍 <b>{shop}</b>\n\nNo products are available right now.",
   products_tap: "🛍 <b>{shop}</b>\n\nTap a product to add one to your cart.",
   menu_outdated: "This menu is out of date. Please open /menu again.",
@@ -361,4 +361,34 @@ export const en = {
   search_results: "🔍 Found {n} for “{query}”. Tap a product to add one to your cart.",
   search_none: "🔍 Nothing found for “{query}”. Try another word.",
   err_search: "Please send 1 to 40 characters to search for.",
+
+  // ---------- opening hours ----------
+  shop_outside_hours: "🌙 closed now (outside opening hours)",
+  shop_list_closed_now: " · 🌙 closed now",
+  btn_hours: "🕘 Opening hours",
+  btn_change_hours: "🕘 Change hours",
+  btn_all_day: "♾ Open all day",
+  hours_settings:
+    "{header}\n\n🕘 <b>Opening hours</b>: {hours}\n📅 <b>Closed on</b>: {days}\nNow: {now}\n\nOutside these hours customers can look at your products but cannot order. Tap a day to mark it open (✅) or closed (⛔).",
+  hours_all_day: "all day",
+  hours_no_closed_days: "none",
+  hours_now_open: "🟢 open",
+  hours_now_closed: "🌙 closed, opens {when}",
+  hours_now_never: "🌙 closed (every day is marked closed)",
+  ask_hours:
+    '🕘 Send your opening hours in 24-hour time, for example 8:00-20:00, or 18:00-02:00 if you are open past midnight. Send "-" to be open all day. /cancel to stop.',
+  err_hours: "Please send the hours like 8:00-20:00 (24-hour time).",
+  hours_saved: "✅ Opening hours saved.",
+  toast_day_closed: "{day}: closed",
+  toast_day_open: "{day}: open",
+  when_today: "today at {time}",
+  when_tomorrow: "tomorrow at {time}",
+  when_day: "on {day} at {time}",
+  opens_unknown: "later",
+  shop_menu_hours: "🕘 Open {hours}{closed}",
+  shop_menu_closed_days: ", closed on {days}",
+  shop_menu_closed_now:
+    "🌙 <b>Closed now</b> — opens {when}. You can look at the products and fill your cart, and order once it opens.",
+  shop_closed_now: "{shop} is closed now. It opens {when}. Your cart is kept.",
+  err_shop_closed_hours: "This shop is closed now. Please order when it opens; your cart is kept.",
 } as const;

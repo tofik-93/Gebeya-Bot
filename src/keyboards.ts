@@ -10,6 +10,7 @@ import {
   type ShopCustomer,
 } from "./db/repo.js";
 import type { CategoryCount } from "./catalog.js";
+import { dayName, isOpenAt, WEEK } from "./hours.js";
 import { money, statusLabel } from "./format.js";
 import { LANG_NAMES, LANGS, type T, tr } from "./i18n/index.js";
 import { PERIODS, type Period, periodLabel } from "./reports.js";
@@ -26,9 +27,12 @@ export function languageKb(): InlineKeyboard {
 }
 
 // ---------- customer ----------
-export function shopListKb(shops: Shop[]): InlineKeyboard {
+export function shopListKb(t: T, shops: Shop[], now = Date.now()): InlineKeyboard {
   const kb = new InlineKeyboard();
-  for (const s of shops) kb.text(`🏪 ${s.name}`, `shop:${s.id}`).row();
+  for (const s of shops) {
+    const closed = isOpenAt(s, now) ? "" : t("shop_list_closed_now");
+    kb.text(`🏪 ${s.name}${closed}`, `shop:${s.id}`).row();
+  }
   return kb;
 }
 
@@ -177,7 +181,22 @@ export function ownerMenuKb(t: T, shop: Shop): InlineKeyboard {
     .text(t("btn_reports"), `rep:${shop.id}:today`)
     .row()
     .text(t("btn_credit"), `credit:${shop.id}`)
-    .text(t("btn_delivery"), `odeliv:${shop.id}`);
+    .text(t("btn_delivery"), `odeliv:${shop.id}`)
+    .row()
+    .text(t("btn_hours"), `ohours:${shop.id}`);
+}
+
+/** Opening hours: change the hours, and one button per weekday to mark it open (✅) or closed (⛔). */
+export function hoursKb(t: T, shop: Shop): InlineKeyboard {
+  const kb = new InlineKeyboard().text(t("btn_change_hours"), `ohset:${shop.id}`);
+  if (shop.open_min !== null) kb.text(t("btn_all_day"), `ohall:${shop.id}`);
+  kb.row();
+  WEEK.forEach((d, i) => {
+    const icon = shop.closed_days.includes(String(d)) ? "⛔" : "✅";
+    kb.text(`${icon} ${dayName(t.lang, d, "short")}`, `ohday:${shop.id}:${d}`);
+    if (i === 3) kb.row();
+  });
+  return kb.row().text(t("btn_back"), `own:${shop.id}`);
 }
 
 export function deliveryKb(t: T, shopId: number): InlineKeyboard {

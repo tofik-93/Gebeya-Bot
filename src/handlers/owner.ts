@@ -9,6 +9,7 @@ import {
   creditCustomersKb,
   creditMenuKb,
   deliveryKb,
+  hoursKb,
   orderActionsKb,
   ownerMenuKb,
   ownerOrdersKb,
@@ -32,12 +33,14 @@ import { buildShopReport, ordersCsv, type Period, periodLabel, shopReportText } 
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
 import { categoriesOf, matchCategory } from "../catalog.js";
+import { closedDaysText, dayName, hoursText, isOpenAt, nextOpening, parseHours, toggleDay, whenText } from "../hours.js";
 import { parseAmount, parseCategory, parseName, parseNote, parsePrice, parseStock } from "../validate.js";
 
 export const owner = new Composer<BotContext>();
 
 function shopHeader(ctx: BotContext, shop: Shop): string {
-  return `🏪 <b>${esc(shop.name)}</b> — ${ctx.t(shop.is_open ? "shop_open" : "shop_closed_by_operator")}`;
+  const state = !shop.is_open ? "shop_closed_by_operator" : isOpenAt(shop) ? "shop_open" : "shop_outside_hours";
+  return `🏪 <b>${esc(shop.name)}</b> — ${ctx.t(state)}`;
 }
 
 async function showOwnerMenu(ctx: BotContext, shop: Shop): Promise<void> {
@@ -244,6 +247,67 @@ owner.on("message:text", async (ctx, next) => {
   resetFlow(ctx.session);
   await ctx.reply(ctx.t("product_updated"));
   await showProduct(ctx, ctx.repo.getProduct(product.id)!);
+});
+
+// ---------- opening hours ----------
+async function showHours(ctx: BotContext, shop: Shop): Promise<void> {
+  const { t } = ctx;
+  const next = nextOpening(shop);
+  const now = isOpenAt(shop)
+    ? t("hours_now_open")
+    : next === undefined
+      ? t("hours_now_never")
+      : t("hours_now_closed", { when: whenText(t, next) });
+  const text = t("hours_settings", {
+    header: shopHeader(ctx, shop),
+    hours: hoursText(t, shop),
+    days: closedDaysText(t, shop),
+    now,
+  });
+  await render(ctx, text, hoursKb(t, shop));
+}
+
+owner.callbackQuery(/^ohours:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  await showHours(ctx, shop);
+});
+
+owner.callbackQuery(/^ohset:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = "edit_hours";
+  ctx.session.draft = { shopId: shop.id };
+  await ctx.reply(ctx.t("ask_hours"));
+});
+
+owner.callbackQuery(/^ohall:(\d+)$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, matchId(ctx));
+  ctx.repo.setShopHours(shop.id, null);
+  await ctx.answerCallbackQuery(ctx.t("hours_saved"));
+  await showHours(ctx, ctx.repo.getShop(shop.id)!);
+});
+
+owner.callbackQuery(/^ohday:(\d+):([0-6])$/, async (ctx) => {
+  const shop = assertShopOwner(ctx, Number(ctx.match[1]));
+  const day = Number(ctx.match[2]);
+  const days = toggleDay(shop.closed_days, day);
+  ctx.repo.setClosedDays(shop.id, days);
+  const name = dayName(ctx.t.lang, day);
+  await ctx.answerCallbackQuery(ctx.t(days.includes(String(day)) ? "toast_day_closed" : "toast_day_open", { day: name }));
+  await showHours(ctx, ctx.repo.getShop(shop.id)!);
+});
+
+owner.on("message:text", async (ctx, next) => {
+  const { step, draft } = ctx.session;
+  if (step !== "edit_hours" || !draft) return next();
+  const shop = assertShopOwner(ctx, draft.shopId); // checked again (FR15)
+  ctx.repo.setShopHours(shop.id, parseHours(ctx.message.text));
+  resetFlow(ctx.session);
+  await ctx.reply(ctx.t("hours_saved"));
+  await showHours(ctx, ctx.repo.getShop(shop.id)!);
 });
 
 // ---------- delivery fee and minimum order ----------

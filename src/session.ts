@@ -19,6 +19,8 @@ export type Step =
   | "edit_stock"
   | "edit_photo"
   | "edit_category"
+  // shop owner opening hours
+  | "edit_hours"
   // shop owner delivery settings
   | "edit_fee"
   | "edit_min"

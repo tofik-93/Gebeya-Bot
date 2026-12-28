@@ -5,6 +5,7 @@ import type { Shop } from "../db/repo.js";
 import { checkoutTotals, overStock } from "../db/repo.js";
 import { UserError } from "../errors.js";
 import { categoriesOf, inCategory, searchProducts } from "../catalog.js";
+import { closedDaysText, hasHours, hoursText, isOpenAt, nextOpening, whenText } from "../hours.js";
 import { cartText, customerName, customerOrderText, deliveryText, esc, itemsText, money, totalsText } from "../format.js";
 import { isLang, translator } from "../i18n/index.js";
 import {
@@ -48,12 +49,29 @@ async function showShopList(ctx: BotContext): Promise<void> {
     await render(ctx, ctx.t("welcome_no_shops"));
     return;
   }
-  await render(ctx, ctx.t("welcome_choose"), shopListKb(shops));
+  await render(ctx, ctx.t("welcome_choose"), shopListKb(ctx.t, shops));
+}
+
+/** "Opens tomorrow at 08:00", for a shop outside its opening hours. */
+function opensText(ctx: BotContext, shop: Shop): string {
+  const next = nextOpening(shop);
+  return next === undefined ? ctx.t("opens_unknown") : whenText(ctx.t, next);
+}
+
+/** The shop's hours under its menu, and a note when it is closed now. */
+function hoursNote(ctx: BotContext, shop: Shop): string {
+  if (!hasHours(shop)) return "";
+  const { t } = ctx;
+  const closedDays = shop.closed_days ? t("shop_menu_closed_days", { days: closedDaysText(t, shop) }) : "";
+  let note = `\n\n${t("shop_menu_hours", { hours: hoursText(t, shop), closed: closedDays })}`;
+  if (!isOpenAt(shop)) note += `\n${t("shop_menu_closed_now", { when: opensText(ctx, shop) })}`;
+  return note;
 }
 
 async function showMenu(ctx: BotContext, shop: Shop): Promise<void> {
   const count = ctx.repo.cartCount(ctx.from!.id, shop.id);
-  await render(ctx, ctx.t("shop_menu", { shop: esc(shop.name) }), shopMenuKb(ctx.t, count));
+  const text = ctx.t("shop_menu", { shop: esc(shop.name), hours: hoursNote(ctx, shop) });
+  await render(ctx, text, shopMenuKb(ctx.t, count));
 }
 
 /**
@@ -285,6 +303,7 @@ customer.callbackQuery("checkout", async (ctx) => {
   if (lines.length === 0) throw new UserError("err_cart_empty");
   if (lines.some((l) => !l.is_available)) throw new UserError("checkout_remove_unavailable");
   if (lines.some(overStock)) throw new UserError("checkout_lower_qty");
+  if (!isOpenAt(shop)) throw new UserError("shop_closed_now", { shop: shop.name, when: opensText(ctx, shop) });
   if (checkoutTotals(shop, lines).short > 0) {
     throw new UserError("err_min_order", { min: (shop.min_order_cents / 100).toFixed(2) });
   }

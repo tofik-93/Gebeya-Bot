@@ -3,6 +3,7 @@ import { UserError } from "../errors.js";
 import { MAX_QTY } from "../validate.js";
 import { createReportQueries } from "./reports.js";
 import { isLang, type Lang } from "../i18n/index.js";
+import { isOpenAt } from "../hours.js";
 
 export interface Shop {
   id: number;
@@ -13,6 +14,12 @@ export interface Shop {
   delivery_fee_cents: number;
   /** Smallest items total a customer may order; 0 = no minimum. */
   min_order_cents: number;
+  /** Opening time in Addis Ababa, minutes from midnight; null = open all day. */
+  open_min: number | null;
+  /** Closing time; earlier than open_min when the shop is open past midnight. */
+  close_min: number | null;
+  /** Closed weekdays as digits, 0 = Sunday … 6 = Saturday; "" = none. */
+  closed_days: string;
   created_at: string;
 }
 
@@ -170,6 +177,8 @@ export interface NewOrder {
    * Credit orders are charged to the customer's account when the shop accepts them.
    */
   paymentMethod?: "cash" | "chapa" | "credit";
+  /** The time to check opening hours against (for tests); default now. */
+  now?: number;
 }
 
 /** Allowed order status changes (FR8, FR9, order tracking). */
@@ -224,6 +233,8 @@ export function createRepo(db: DB) {
     setShopOpen: db.prepare("UPDATE shops SET is_open = ? WHERE id = ?"),
     setDeliveryFee: db.prepare("UPDATE shops SET delivery_fee_cents = ? WHERE id = ?"),
     setMinOrder: db.prepare("UPDATE shops SET min_order_cents = ? WHERE id = ?"),
+    setShopHours: db.prepare("UPDATE shops SET open_min = ?, close_min = ? WHERE id = ?"),
+    setClosedDays: db.prepare("UPDATE shops SET closed_days = ? WHERE id = ?"),
 
     insertProduct: db.prepare("INSERT INTO products (shop_id, name, price_cents) VALUES (?, ?, ?)"),
     getProduct: db.prepare("SELECT * FROM products WHERE id = ?"),
@@ -376,6 +387,14 @@ export function createRepo(db: DB) {
     setMinOrder(id: number, cents: number): void {
       q.setMinOrder.run(cents, id);
     },
+    /** Opening hours in minutes from midnight (Addis Ababa), or null to be open all day. */
+    setShopHours(id: number, hours: { open: number; close: number } | null): void {
+      q.setShopHours.run(hours?.open ?? null, hours?.close ?? null, id);
+    },
+    /** Closed weekdays as digits, 0 = Sunday … 6 = Saturday. */
+    setClosedDays(id: number, days: string): void {
+      q.setClosedDays.run(days, id);
+    },
 
     // ---------- products (FR10, FR11) ----------
     addProduct(shopId: number, name: string, priceCents: number): Product {
@@ -482,6 +501,7 @@ export function createRepo(db: DB) {
 
       const shop = repo.getShop(o.shopId);
       if (!shop) throw new UserError("shop_not_found");
+      if (!isOpenAt(shop, o.now)) throw new UserError("err_shop_closed_hours");
       const { total, fee, short: missing } = checkoutTotals(shop, lines);
       if (missing > 0) throw new UserError("err_min_order", { min: (shop.min_order_cents / 100).toFixed(2) });
       const online = o.paymentMethod === "chapa";

@@ -160,6 +160,14 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE products ADD COLUMN category TEXT CHECK (category IS NULL OR length(category) BETWEEN 1 AND 32);
   CREATE INDEX idx_products_shop_category ON products(shop_id, category);
   `,
+
+  // 9 — opening hours (Addis Ababa time, minutes from midnight; NULL = open all day)
+  // and closed weekdays as digits, 0 = Sunday … 6 = Saturday.
+  `
+  ALTER TABLE shops ADD COLUMN open_min INTEGER CHECK (open_min IS NULL OR open_min BETWEEN 0 AND 1439);
+  ALTER TABLE shops ADD COLUMN close_min INTEGER CHECK (close_min IS NULL OR close_min BETWEEN 0 AND 1439);
+  ALTER TABLE shops ADD COLUMN closed_days TEXT NOT NULL DEFAULT '' CHECK (closed_days NOT GLOB '*[^0-6]*');
+  `,
 ];
 
 export function migrate(db: DB): void {
