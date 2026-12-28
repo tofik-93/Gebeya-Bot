@@ -128,3 +128,20 @@ describe("product photos", () => {
     expect(repo.getProduct(coffee.id)!.photo_file_id).toBeNull();
   });
 });
+
+describe("product categories", () => {
+  it("sets and removes a category", () => {
+    const { coffee } = setup();
+    expect(coffee.category).toBeNull();
+    repo.setProductCategory(coffee.id, "Drinks");
+    expect(repo.getProduct(coffee.id)!.category).toBe("Drinks");
+    repo.setProductCategory(coffee.id, null);
+    expect(repo.getProduct(coffee.id)!.category).toBeNull();
+  });
+
+  it("the database refuses an empty or too long category", () => {
+    const { coffee } = setup();
+    expect(() => repo.setProductCategory(coffee.id, "")).toThrow();
+    expect(() => repo.setProductCategory(coffee.id, "x".repeat(33))).toThrow();
+  });
+});

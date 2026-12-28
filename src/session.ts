@@ -9,6 +9,8 @@ export type Step =
   | "checkout_phone"
   | "checkout_location"
   | "checkout_confirm"
+  // customer product search
+  | "search"
   // shop owner product management (FR10)
   | "add_name"
   | "add_price"
@@ -16,6 +18,7 @@ export type Step =
   | "edit_price"
   | "edit_stock"
   | "edit_photo"
+  | "edit_category"
   // shop owner delivery settings
   | "edit_fee"
   | "edit_min"
@@ -38,6 +41,13 @@ export interface ProductDraft {
   name?: string;
 }
 
+/** What the customer is looking at in the product list. Undefined = the categories (or all products). */
+export type Browse =
+  | { kind: "all" }
+  | { kind: "category"; name: string }
+  | { kind: "other" } // products without a category
+  | { kind: "search"; query: string };
+
 export interface SessionData {
   /** The shop the customer is currently browsing. */
   shopId?: number;
@@ -48,6 +58,10 @@ export interface SessionData {
   noteOrderId?: number;
   /** The credit account an owner is editing. */
   creditDraft?: { shopId: number; customerId: number };
+  /** The product list view, kept so adding to the cart redraws the same list. */
+  browse?: Browse;
+  /** The categories as last shown to the customer; category buttons carry an index into this. */
+  categories?: string[];
   /** A /start payload kept while a new user picks their language. */
   pendingStart?: string;
 }

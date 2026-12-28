@@ -31,7 +31,8 @@ import {
 import { buildShopReport, ordersCsv, type Period, periodLabel, shopReportText } from "../reports.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
-import { parseAmount, parseName, parseNote, parsePrice, parseStock } from "../validate.js";
+import { categoriesOf, matchCategory } from "../catalog.js";
+import { parseAmount, parseCategory, parseName, parseNote, parsePrice, parseStock } from "../validate.js";
 
 export const owner = new Composer<BotContext>();
 
@@ -64,6 +65,7 @@ async function showProduct(ctx: BotContext, product: Product): Promise<void> {
     t(product.is_available ? "product_available" : "product_unavailable"),
     t("product_stock", { stock: stockText(ctx, product) }),
     t(product.photo_file_id ? "product_photo_yes" : "product_photo_no"),
+    t("product_category", { category: product.category ? esc(product.category) : t("category_none") }),
   ].join("\n");
   await render(ctx, text, productKb(t, product));
 }
@@ -184,7 +186,32 @@ owner.on("message:photo", async (ctx, next) => {
   await showProduct(ctx, ctx.repo.getProduct(product.id)!);
 });
 
-const PRODUCT_STEPS = new Set(["add_name", "add_price", "edit_name", "edit_price", "edit_stock", "edit_photo"]);
+// ---------- product categories ----------
+/** Category names already used in the shop. */
+function shopCategories(ctx: BotContext, shopId: number): string[] {
+  return categoriesOf(ctx.repo.listProducts(shopId)).map((c) => c.name);
+}
+
+owner.callbackQuery(/^pcat:(\d+)$/, async (ctx) => {
+  const { product } = assertProductOwner(ctx, matchId(ctx));
+  await ctx.answerCallbackQuery();
+  resetFlow(ctx.session);
+  ctx.session.step = "edit_category";
+  ctx.session.draft = { shopId: product.shop_id, productId: product.id };
+  const used = shopCategories(ctx, product.shop_id);
+  const existing = used.length > 0 ? ctx.t("ask_category_existing", { list: used.map(esc).join(", ") }) : "";
+  await ctx.reply(ctx.t("ask_category", { name: esc(product.name), existing }), { parse_mode: "HTML" });
+});
+
+const PRODUCT_STEPS = new Set([
+  "add_name",
+  "add_price",
+  "edit_name",
+  "edit_price",
+  "edit_stock",
+  "edit_photo",
+  "edit_category",
+]);
 
 owner.on("message:text", async (ctx, next) => {
   const { step, draft } = ctx.session;
@@ -210,7 +237,10 @@ owner.on("message:text", async (ctx, next) => {
   const { product } = assertProductOwner(ctx, draft.productId!);
   if (step === "edit_name") ctx.repo.renameProduct(product.id, parseName(text));
   else if (step === "edit_price") ctx.repo.setProductPrice(product.id, parsePrice(text));
-  else ctx.repo.setProductStock(product.id, parseStock(text));
+  else if (step === "edit_category") {
+    const category = parseCategory(text);
+    ctx.repo.setProductCategory(product.id, category && matchCategory(shopCategories(ctx, shop.id), category));
+  } else ctx.repo.setProductStock(product.id, parseStock(text));
   resetFlow(ctx.session);
   await ctx.reply(ctx.t("product_updated"));
   await showProduct(ctx, ctx.repo.getProduct(product.id)!);

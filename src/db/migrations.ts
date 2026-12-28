@@ -154,6 +154,12 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE shops ADD COLUMN min_order_cents INTEGER NOT NULL DEFAULT 0 CHECK (min_order_cents >= 0);
   ALTER TABLE orders ADD COLUMN delivery_fee_cents INTEGER NOT NULL DEFAULT 0 CHECK (delivery_fee_cents >= 0);
   `,
+
+  // 8 — product categories. NULL = no category.
+  `
+  ALTER TABLE products ADD COLUMN category TEXT CHECK (category IS NULL OR length(category) BETWEEN 1 AND 32);
+  CREATE INDEX idx_products_shop_category ON products(shop_id, category);
+  `,
 ];
 
 export function migrate(db: DB): void {

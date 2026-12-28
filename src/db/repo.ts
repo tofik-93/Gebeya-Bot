@@ -26,6 +26,8 @@ export interface Product {
   stock: number | null;
   /** Telegram file id of the product photo, or null. */
   photo_file_id: string | null;
+  /** Category name chosen by the owner, or null. */
+  category: string | null;
   created_at: string;
 }
 
@@ -234,6 +236,7 @@ export function createRepo(db: DB) {
     setProductAvailable: db.prepare("UPDATE products SET is_available = ? WHERE id = ?"),
     setProductStock: db.prepare("UPDATE products SET stock = ? WHERE id = ?"),
     setProductPhoto: db.prepare("UPDATE products SET photo_file_id = ? WHERE id = ?"),
+    setProductCategory: db.prepare("UPDATE products SET category = ? WHERE id = ?"),
     takeStock: db.prepare("UPDATE products SET stock = stock - ? WHERE id = ? AND stock IS NOT NULL AND stock >= ?"),
     returnStock: db.prepare(`
       UPDATE products SET stock = stock + (
@@ -401,6 +404,10 @@ export function createRepo(db: DB) {
     /** Sets the photo (a Telegram file id), or null to remove it. */
     setProductPhoto(id: number, fileId: string | null): void {
       q.setProductPhoto.run(fileId, id);
+    },
+    /** Sets the category, or null to remove it. */
+    setProductCategory(id: number, category: string | null): void {
+      q.setProductCategory.run(category, id);
     },
     /** Tracked products in this order that are now low or sold out. */
     lowStockInOrder(orderId: number): Product[] {

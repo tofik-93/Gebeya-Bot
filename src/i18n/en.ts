@@ -11,7 +11,7 @@ export const en = {
   not_allowed: "You are not allowed to do that.",
   invalid_request: "Invalid request.",
   help_customers:
-    "<b>Customers</b>\n/start — choose a shop\n/menu — the shop's menu\n/cart — your cart\n/orders — track your orders\n/credit — your credit at shops\n/language — change language\n/cancel — stop what you are doing",
+    "<b>Customers</b>\n/start — choose a shop\n/menu — the shop's menu\n/search — search products\n/cart — your cart\n/orders — track your orders\n/credit — your credit at shops\n/language — change language\n/cancel — stop what you are doing",
   help_owners: "<b>Shop owners</b>\n/myshop — manage products, orders, credit and reports",
   help_operators:
     "<b>Operators</b>\n/addshop Name | owner id — add a shop\n/shops — list shops, switch on/off\n/report [today|7d|month|lastmonth] — sales of all shops\n/refunds — online payments to refund",
@@ -339,4 +339,26 @@ export const en = {
   delivery_fee_line: "🚚 Delivery: {fee}",
   cart_min_order: "⚠️ The minimum order is {min}. Add {more} more to check out.",
   err_min_order: "The minimum order at this shop is {min} birr. Please add more to your cart.",
+
+  // ---------- categories and search ----------
+  cmd_search: "Search products",
+  btn_set_category: "🏷 Category",
+  product_category: "Category: {category}",
+  category_none: "none",
+  ask_category:
+    '🏷 Send a category for <b>{name}</b>, for example Drinks. Send "-" to remove it. /cancel to stop.{existing}',
+  ask_category_existing: "\n\nCategories in your shop: {list}",
+  err_category: "A category must be 1 to 32 characters.",
+  products_categories: "🛍 <b>{shop}</b>\n\nChoose a category, or search:",
+  category_title: "🏷 <b>{category}</b> — {shop}\n\nTap a product to add one to your cart.",
+  category_other: "Other",
+  btn_other_category: "📦 Other ({n})",
+  btn_all_products: "📋 All products",
+  btn_search: "🔍 Search",
+  btn_search_again: "🔍 Search again",
+  btn_categories: "⬅️ Categories",
+  ask_search: "🔍 What are you looking for? Send a word, for example coffee. /cancel to stop.",
+  search_results: "🔍 Found {n} for “{query}”. Tap a product to add one to your cart.",
+  search_none: "🔍 Nothing found for “{query}”. Try another word.",
+  err_search: "Please send 1 to 40 characters to search for.",
 } as const;

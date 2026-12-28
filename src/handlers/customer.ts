@@ -4,10 +4,12 @@ import { Composer } from "grammy";
 import type { Shop } from "../db/repo.js";
 import { checkoutTotals, overStock } from "../db/repo.js";
 import { UserError } from "../errors.js";
+import { categoriesOf, inCategory, searchProducts } from "../catalog.js";
 import { cartText, customerName, customerOrderText, deliveryText, esc, itemsText, money, totalsText } from "../format.js";
 import { isLang, translator } from "../i18n/index.js";
 import {
   cartKb,
+  categoriesKb,
   confirmKb,
   confirmPayKb,
   payKb,
@@ -27,7 +29,7 @@ import type { Order } from "../db/repo.js";
 import { notifyLowStock, notifyOperatorsRefund, notifyOwnerCancelled, sendOrderToOwner } from "../notify.js";
 import { type BotContext, resetFlow } from "../session.js";
 import { matchId, render } from "../ui.js";
-import { parseAddress, parseLocation, parsePhone } from "../validate.js";
+import { parseAddress, parseLocation, parsePhone, parseSearch } from "../validate.js";
 
 export const customer = new Composer<BotContext>();
 
@@ -54,12 +56,49 @@ async function showMenu(ctx: BotContext, shop: Shop): Promise<void> {
   await render(ctx, ctx.t("shop_menu", { shop: esc(shop.name) }), shopMenuKb(ctx.t, count));
 }
 
+/**
+ * The product list. A shop that uses categories first shows them (FR2 with categories);
+ * the customer's choice (a category, all products, or a search) is kept in the session.
+ */
 async function showProducts(ctx: BotContext): Promise<void> {
+  const { t } = ctx;
   const shop = currentShop(ctx);
   const products = ctx.repo.listProducts(shop.id, true);
   const count = ctx.repo.cartCount(ctx.from!.id, shop.id);
-  const text = ctx.t(products.length === 0 ? "products_none" : "products_tap", { shop: esc(shop.name) });
-  await render(ctx, text, productsKb(ctx.t, products, count));
+  const categories = categoriesOf(products);
+  const browse = ctx.session.browse;
+  const name = esc(shop.name);
+  const back = categories.length > 0 ? ("categories" as const) : ("products" as const);
+
+  if (browse?.kind === "search") {
+    const found = searchProducts(products, browse.query);
+    const query = esc(browse.query);
+    const text = found.length === 0 ? t("search_none", { query }) : t("search_results", { query, n: found.length });
+    await render(ctx, text, productsKb(t, found, count, { search: "again", back }));
+    return;
+  }
+  if (products.length === 0) {
+    await render(ctx, t("products_none", { shop: name }), productsKb(t, [], count));
+    return;
+  }
+  if (categories.length === 0 || browse?.kind === "all") {
+    const nav = { search: "search" as const, back: categories.length > 0 ? back : undefined };
+    await render(ctx, t("products_tap", { shop: name }), productsKb(t, products, count, nav));
+    return;
+  }
+  if (browse?.kind === "category" || browse?.kind === "other") {
+    const category = browse.kind === "category" ? browse.name : null;
+    const list = inCategory(products, category);
+    if (list.length > 0) {
+      const title = category ? esc(category) : t("category_other");
+      await render(ctx, t("category_title", { category: title, shop: name }), productsKb(t, list, count, { back }));
+      return;
+    }
+    ctx.session.browse = undefined; // that category is empty now: show the overview
+  }
+  ctx.session.categories = categories.map((c) => c.name);
+  const other = inCategory(products, null).length;
+  await render(ctx, t("products_categories", { shop: name }), categoriesKb(t, categories, other, count));
 }
 
 async function showCart(ctx: BotContext): Promise<void> {
@@ -73,6 +112,7 @@ async function selectShop(ctx: BotContext, shopId: number): Promise<void> {
   if (!shop) throw new UserError("shop_not_found");
   resetFlow(ctx.session);
   ctx.session.shopId = shop.id;
+  ctx.session.browse = undefined;
   currentShop(ctx); // throws if closed
   await showMenu(ctx, shop);
 }
@@ -144,7 +184,48 @@ customer.callbackQuery("menu", async (ctx) => {
 // ---------- FR2: product list ----------
 customer.callbackQuery("products", async (ctx) => {
   await ctx.answerCallbackQuery();
+  ctx.session.browse = undefined;
   await showProducts(ctx);
+});
+
+// ---------- categories and search ----------
+customer.callbackQuery(/^cat:(\d+|all|other)$/, async (ctx) => {
+  const pick = ctx.match[1];
+  if (pick === "all" || pick === "other") ctx.session.browse = { kind: pick };
+  else {
+    const name = ctx.session.categories?.[Number(pick)];
+    if (!name) throw new UserError("menu_outdated");
+    ctx.session.browse = { kind: "category", name };
+  }
+  await ctx.answerCallbackQuery();
+  await showProducts(ctx);
+});
+
+async function runSearch(ctx: BotContext, input: string): Promise<void> {
+  currentShop(ctx);
+  ctx.session.step = undefined;
+  ctx.session.browse = { kind: "search", query: parseSearch(input) };
+  await showProducts(ctx);
+}
+
+async function askSearch(ctx: BotContext): Promise<void> {
+  currentShop(ctx);
+  resetFlow(ctx.session);
+  ctx.session.step = "search";
+  await ctx.reply(ctx.t("ask_search"));
+}
+
+customer.command("search", async (ctx) => {
+  if (ctx.match.trim()) return runSearch(ctx, ctx.match);
+  await askSearch(ctx);
+});
+customer.callbackQuery("search", async (ctx) => {
+  await ctx.answerCallbackQuery();
+  await askSearch(ctx);
+});
+customer.on("message:text", async (ctx, next) => {
+  if (ctx.session.step !== "search") return next();
+  await runSearch(ctx, ctx.message.text);
 });
 
 // ---------- FR3: cart ----------

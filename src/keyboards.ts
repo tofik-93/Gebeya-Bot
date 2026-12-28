@@ -9,6 +9,7 @@ import {
   type Shop,
   type ShopCustomer,
 } from "./db/repo.js";
+import type { CategoryCount } from "./catalog.js";
 import { money, statusLabel } from "./format.js";
 import { LANG_NAMES, LANGS, type T, tr } from "./i18n/index.js";
 import { PERIODS, type Period, periodLabel } from "./reports.js";
@@ -40,7 +41,15 @@ export function shopMenuKb(t: T, cartCount: number): InlineKeyboard {
     .text(t("btn_other_shops"), "shoplist");
 }
 
-export function productsKb(t: T, products: Product[], cartCount: number): InlineKeyboard {
+/** Where the buttons under a product list lead: back to the categories, and a search button. */
+export interface ListNav {
+  /** A back button to the product overview, labelled "Categories" or "Products". */
+  back?: "categories" | "products";
+  /** Show "🔍 Search" (or "Search again" under results). */
+  search?: "search" | "again";
+}
+
+export function productsKb(t: T, products: Product[], cartCount: number, nav: ListNav = {}): InlineKeyboard {
   const kb = new InlineKeyboard();
   for (const p of products) {
     const few = p.stock !== null && p.stock <= FEW_LEFT ? t("few_left", { n: p.stock }) : "";
@@ -48,7 +57,27 @@ export function productsKb(t: T, products: Product[], cartCount: number): Inline
     if (p.photo_file_id) kb.text("🖼", `pic:${p.id}`);
     kb.row();
   }
+  if (nav.search) kb.text(t(nav.search === "again" ? "btn_search_again" : "btn_search"), "search");
+  if (nav.back) kb.text(t(nav.back === "categories" ? "btn_categories" : "btn_back_products"), "products");
+  if (nav.search || nav.back) kb.row();
   return kb.text(t("btn_cart", { n: cartCount }), "cart").text(t("btn_menu"), "menu");
+}
+
+/** The category overview. Buttons carry the category's index in the list saved in the session. */
+export function categoriesKb(t: T, categories: CategoryCount[], otherCount: number, cartCount: number): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  categories.forEach((c, i) => {
+    kb.text(`🏷 ${c.name} (${c.count})`, `cat:${i}`);
+    if (i % 2 === 1) kb.row();
+  });
+  if (categories.length % 2 === 1) kb.row();
+  if (otherCount > 0) kb.text(t("btn_other_category", { n: otherCount }), "cat:other").row();
+  return kb
+    .text(t("btn_all_products"), "cat:all")
+    .text(t("btn_search"), "search")
+    .row()
+    .text(t("btn_cart", { n: cartCount }), "cart")
+    .text(t("btn_menu"), "menu");
 }
 
 export function cartKb(t: T, lines: CartLine[]): InlineKeyboard {
@@ -178,6 +207,8 @@ export function productKb(t: T, p: Product): InlineKeyboard {
     .row()
     .text(t("btn_set_stock"), `pstock:${p.id}`)
     .text(t(p.photo_file_id ? "btn_change_photo" : "btn_set_photo"), `pphoto:${p.id}`)
+    .row()
+    .text(t("btn_set_category"), `pcat:${p.id}`)
     .row();
   if (p.photo_file_id) kb.text(t("btn_show_photo"), `pshow:${p.id}`).text(t("btn_remove_photo"), `pnophoto:${p.id}`).row();
   return kb

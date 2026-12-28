@@ -86,6 +86,21 @@ export function parseStock(input: string): number | null {
   return Number(clean);
 }
 
+/** A product category such as "Drinks", or "-" / "none" to remove it (returns null). */
+export function parseCategory(input: string): string | null {
+  const clean = input.trim().replace(/\s+/g, " ");
+  if (clean === "-" || clean.toLowerCase() === "none") return null;
+  if (clean.length < 1 || clean.length > 32) throw new UserError("err_category");
+  return clean;
+}
+
+/** What a customer searches for. */
+export function parseSearch(input: string): string {
+  const clean = input.trim().replace(/\s+/g, " ");
+  if (clean.length < 1 || clean.length > 40) throw new UserError("err_search");
+  return clean;
+}
+
 /** A short message from the owner to the customer, such as an expected delivery time. */
 export function parseNote(input: string): string {
   const clean = input.trim().replace(/\s+/g, " ");

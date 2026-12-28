@@ -13,7 +13,7 @@ export const am: Messages = {
   not_allowed: "ይህን ለማድረግ ፈቃድ የለዎትም።",
   invalid_request: "ልክ ያልሆነ ጥያቄ።",
   help_customers:
-    "<b>ደንበኞች</b>\n/start — ሱቅ ይምረጡ\n/menu — የሱቁ ማውጫ\n/cart — ጋሪዎ\n/orders — ትዕዛዞችዎን ይከታተሉ\n/credit — በሱቆች ያለዎት ዱቤ\n/language — ቋንቋ ይቀይሩ\n/cancel — የጀመሩትን ያቁሙ",
+    "<b>ደንበኞች</b>\n/start — ሱቅ ይምረጡ\n/menu — የሱቁ ማውጫ\n/search — ምርቶችን ይፈልጉ\n/cart — ጋሪዎ\n/orders — ትዕዛዞችዎን ይከታተሉ\n/credit — በሱቆች ያለዎት ዱቤ\n/language — ቋንቋ ይቀይሩ\n/cancel — የጀመሩትን ያቁሙ",
   help_owners: "<b>የሱቅ ባለቤቶች</b>\n/myshop — ምርቶችን፣ ትዕዛዞችን፣ ዱቤን እና ሪፖርቶችን ያስተዳድሩ",
   help_operators:
     "<b>አስተዳዳሪዎች</b>\n/addshop ስም | የባለቤቱ መለያ — ሱቅ ይጨምሩ\n/shops — ሱቆችን ይዘርዝሩ፣ ይክፈቱ ወይም ይዝጉ\n/report [today|7d|month|lastmonth] — የሁሉም ሱቆች ሽያጭ\n/refunds — ተመላሽ የሚያስፈልጋቸው የኦንላይን ክፍያዎች",
@@ -337,4 +337,25 @@ export const am: Messages = {
   delivery_fee_line: "🚚 ማድረሻ፦ {fee}",
   cart_min_order: "⚠️ ዝቅተኛው ትዕዛዝ {min} ነው። ለማዘዝ {more} ተጨማሪ ይጨምሩ።",
   err_min_order: "በዚህ ሱቅ ዝቅተኛው ትዕዛዝ {min} ብር ነው። እባክዎ ወደ ጋሪዎ ተጨማሪ ይጨምሩ።",
+
+  // ---------- categories and search ----------
+  cmd_search: "ምርቶችን ይፈልጉ",
+  btn_set_category: "🏷 ምድብ",
+  product_category: "ምድብ፦ {category}",
+  category_none: "የለም",
+  ask_category: '🏷 ለ<b>{name}</b> ምድብ ይላኩ፣ ለምሳሌ መጠጦች። ለማስወገድ "-" ይላኩ። ለማቆም /cancel።{existing}',
+  ask_category_existing: "\n\nበሱቅዎ ያሉ ምድቦች፦ {list}",
+  err_category: "ምድብ ከ1 እስከ 32 ፊደላት መሆን አለበት።",
+  products_categories: "🛍 <b>{shop}</b>\n\nምድብ ይምረጡ፣ ወይም ይፈልጉ፦",
+  category_title: "🏷 <b>{category}</b> — {shop}\n\nወደ ጋሪዎ ለመጨመር ምርቱን ይጫኑ።",
+  category_other: "ሌሎች",
+  btn_other_category: "📦 ሌሎች ({n})",
+  btn_all_products: "📋 ሁሉም ምርቶች",
+  btn_search: "🔍 ፈልግ",
+  btn_search_again: "🔍 እንደገና ፈልግ",
+  btn_categories: "⬅️ ምድቦች",
+  ask_search: "🔍 ምን እየፈለጉ ነው? አንድ ቃል ይላኩ፣ ለምሳሌ ቡና። ለማቆም /cancel።",
+  search_results: "🔍 ለ“{query}” {n} ተገኝቷል። ወደ ጋሪዎ ለመጨመር ምርቱን ይጫኑ።",
+  search_none: "🔍 ለ“{query}” ምንም አልተገኘም። ሌላ ቃል ይሞክሩ።",
+  err_search: "ለመፈለግ ከ1 እስከ 40 ፊደላት ይላኩ።",
 };
